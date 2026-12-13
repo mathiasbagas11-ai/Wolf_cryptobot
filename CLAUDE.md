@@ -307,14 +307,14 @@ day** on its pre-registered read (material; see Status). One added
 pre-registered ten-coin read (see Status). One added 2026-11-08:
 `sweep-session-context` — **REJECTED 2026-11-10** on its first read (gap
 −0.018R; see Status). One added 2026-11-13: `ichimoku-textbook-entries`
-(OPEN; decided 11-16 on the corrected baseline: TK-cross SHORT passes offline, TK LONG and cloud breakout rejected; a forward paper read is offered, not built). One added 2026-11-22: `trend-and-relative-momentum` — **REJECTED the same day** (A beats 95% against a 97.5% bar; B 85% and negative 2024+). One added 2026-11-22: `trend-breakout-forward-paper` (OPEN, A run forward on paper with a 300-trade kill rule). Two added 2026-11-22: `average-down-half-gap` (**REJECTED the same day**, gap +0.013R at t 1.82 against t ≥ 2; tail 50% deeper) and `v2-persistence-label` (OPEN, read at 300 v2 trades). One added 2026-11-22: `daily-zone-fade` — **REJECTED the same day** (naive coverage 55% at ±0.25 ADR vs the video's ~88%; fade 66% win, −0.078R net, beats 89%). One added 2026-11-22: `trend-pullback-sweep` — **REJECTED 2026-11-25** (gross −0.009R, net −0.314R, beats 27%; see Status). One added 2026-11-25: `v2-rule-on-lower-timeframes` — **REJECTED 2026-11-25** (1h net −0.028, beats 92%; 15m net −0.269, beats 64%; no v3). One added 2026-11-25: `v2-rule-daily-spot-long` — **REJECTED 2026-11-25** (net +0.354R but random-day longs earn +0.194R; beats 90% against 98.33%). One added 2026-11-25: `breakout-vs-regime-hold` (OPEN, `/holdtest` read due; bar 98.75%). One added 2026-11-26: `openbot-llm-challenger` (OPEN, read at 100 closed trades).
+(OPEN; decided 11-16 on the corrected baseline: TK-cross SHORT passes offline, TK LONG and cloud breakout rejected; a forward paper read is offered, not built). One added 2026-11-22: `trend-and-relative-momentum` — **REJECTED the same day** (A beats 95% against a 97.5% bar; B 85% and negative 2024+). One added 2026-11-22: `trend-breakout-forward-paper` (OPEN, A run forward on paper with a 300-trade kill rule). Two added 2026-11-22: `average-down-half-gap` (**REJECTED the same day**, gap +0.013R at t 1.82 against t ≥ 2; tail 50% deeper) and `v2-persistence-label` (OPEN, read at 300 v2 trades). One added 2026-11-22: `daily-zone-fade` — **REJECTED the same day** (naive coverage 55% at ±0.25 ADR vs the video's ~88%; fade 66% win, −0.078R net, beats 89%). One added 2026-11-22: `trend-pullback-sweep` — **REJECTED 2026-11-25** (gross −0.009R, net −0.314R, beats 27%; see Status). One added 2026-11-25: `v2-rule-on-lower-timeframes` — **REJECTED 2026-11-25** (1h net −0.028, beats 92%; 15m net −0.269, beats 64%; no v3). One added 2026-11-25: `v2-rule-daily-spot-long` — **REJECTED 2026-11-25** (net +0.354R but random-day longs earn +0.194R; beats 90% against 98.33%). One added 2026-11-25: `breakout-vs-regime-hold` — **REJECTED 2026-12-13** (Sharpe +0.95 vs +1.02, beats in 39.1% of resamples, halves split; see Status). One added 2026-11-26: `openbot-llm-challenger` (OPEN, read at 100 closed trades).
 
 Large rejections worth knowing without opening it: exit-geometry re-cut (was
 believed the biggest lever; measured across 6 variants, does not move),
 tighter entries for win rate, cost-model refinement, LLM in the signal path,
 and the 350-trade sample target.
 
-## Status — 2026-11-26, OpenBot LLM challenger referee built; `/holdtest` read still due
+## Status — 2026-12-13, `/holdtest` rejected & `/beta` disjoint replication closed; `/diag 720` due ~12-20
 
 1238 tests green. Working tree clean.
 
@@ -773,6 +773,41 @@ intended ("outcome-defined, not tested", no `padj`, 30-bucket family).
 noise against three multi-week reads, not a reversal. `sess:` gap −1.107
 (already rejected). History 628 rows. No `TELEGRAM_TOKEN_SHARED` in a 24h
 window.
+
+**`/holdtest` read (2026-12-13, pre-registered) → REJECTED (no difference
+shown).** Spot daily, 2019-07-25 → 2026-12-12 (2,697 days, 10bps a side, no
+funding):
+- **B (breakout, 418 trades):** Sharpe **+0.95**, CAGR +17.8%, total +235%,
+  max DD 27.3%, in market 14%.
+- **H (regime hold while BTC > 300d mean):** Sharpe **+1.02**, CAGR +59.4%,
+  total +3031%, max DD 68.6%, in market 67%.
+- **BTC buy&hold (context only, not tested):** Sharpe +0.66, CAGR +23.7%,
+  total +381%, max DD 76.6%.
+- **Halves (split 2023-04-03):** first half B +1.49 vs H +1.32; second half
+  B **+0.32** vs H **+0.65**.
+- **Test:** Sharpe(B) > Sharpe(H) in **39.1%** of 30-day block resamples
+  (bar ≥98.75% + both halves for breakout; ≤1.25% + both halves for hold).
+- Every point of the pre-read prediction held: no difference shown, H higher
+  total and deeper DD, B lower exposure, and B's Sharpe decayed sharply in
+  the second half. The breakout does not earn its complexity. **Caveat on H:**
+  H's +3031% / Sharpe +1.02 was not tested against a random baseline here,
+  carries a 68.6% max DD, and is context only — not a real-money green light.
+  Registry `breakout-vs-regime-hold` → REJECTED; `OPENBOT_BRIEF.md` updated.
+
+**`/beta` disjoint replication (2026-12-13, whole log) → REPLICATES 11-02;
+closed.** 499 of 499 trades over 26 days (~11-17 → 12-13, completely disjoint
+from the 11-02 read), Binance 1000 bars, 0 outside history, 4 clipped at ±3R.
+Slope b **+0.75** (se 0.05, t +14.53 clustered, nom +13.45, df 25), **R² 0.27**.
+**meanR +0.050 = from BTC +0.078 (x̄ +0.103) + rest −0.028; rest net −0.113.**
+WITH 240 trades (+0.529) vs AGAINST 259 (−0.394) — **WITH rate 48.1%** (under
+half). ETH agrees identically (b +0.75, t +12.83, R² 0.27, from ETH +0.065,
+rest −0.015). Every group `padj` ≥ 0.684 (SHORT +0.196 is +0.148 from BTC;
+PREDUMP +0.378 is +0.268 from BTC, rest net +0.041; LONG −0.072, rest net
+−0.178). Same story as 11-02 (−0.055 gross / −0.142 net): raw gross looks
+positive (+0.050R) only because BTC tailwind paid +0.078R on shorts, while the
+bot itself picked BTC's side less than half the time; strip BTC out and the
+remainder loses ~−0.11R net. Real-money pause stands. One planned disjoint
+re-read complete; `/beta` is closed.
 
 **OpenBot challenger built (2026-11-26, "b aja bro, kita lihat seberapa
 gacor").** The owner wants a second project in the OpenBot desktop app
