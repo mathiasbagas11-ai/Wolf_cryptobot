@@ -5,6 +5,13 @@ from wolf.news.base import NewsItem, NewsSource
 from wolf.news.cryptocompare import CryptoCompareNews
 from wolf.news.hackernews import HackerNewsNews
 from wolf.news.reddit import RedditNews
+from wolf.news.scorer import (
+    ScoredText,
+    TextScorer,
+    breakeven_hit_rate,
+    calibration_table,
+    verify_quote,
+)
 from wolf.news.service import NewsService
 from wolf.news.signal import NewsSignalScanner
 from wolf.news.synthesize import NewsSynthesizer
@@ -26,6 +33,11 @@ __all__ = [
     "NewsService",
     "NewsSignalScanner",
     "NewsSynthesizer",
+    "TextScorer",
+    "ScoredText",
+    "verify_quote",
+    "calibration_table",
+    "breakeven_hit_rate",
     "NEWS_REGISTRY",
     "build_news_source",
 ]

@@ -119,14 +119,15 @@ random-timing baseline, after costs.
 | BTC-regime 20-bar breakout on 4h, ATR trail | +0.08R net but beat only 95% of random (bar was 97.5%); now running forward on paper as "v2" |
 | The same breakout on 1h / 15m | net −0.03R / −0.27R: cost wall |
 | The same breakout on 1D, spot long only in a bull regime | +0.35R net, but random days earned +0.19R: mostly drift |
+| The same 1D spot breakout vs simply holding the basket while BTC > 300-day mean | Sharpe +0.95 vs +1.02 (beats in 39.1% of draws, halves split): breakout does not earn its complexity |
 | Tighter entry filters to raise win rate | win rate up, expectancy not |
 | Re-cutting take-profit ladders (6 variants) | no change in expectancy |
 | Tighter cost gate (only wide stops) | net unchanged |
 | Session, whale-flow, liquidity and "combo" filters on the old detectors | patterns, none separated from chance |
 
 Still open in Wolf: whether TK cross SHORT on 4h (passed one offline test, just
-over the bar) survives forward, and whether the 4h breakout beats simply
-holding the basket while BTC is above its 300-day mean.
+over the bar) survives forward, and whether v2's 4h breakout survives its
+300-trade forward paper run.
 
 ---
 

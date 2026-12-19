@@ -307,14 +307,14 @@ day** on its pre-registered read (material; see Status). One added
 pre-registered ten-coin read (see Status). One added 2026-11-08:
 `sweep-session-context` — **REJECTED 2026-11-10** on its first read (gap
 −0.018R; see Status). One added 2026-11-13: `ichimoku-textbook-entries`
-(OPEN; decided 11-16 on the corrected baseline: TK-cross SHORT passes offline, TK LONG and cloud breakout rejected; a forward paper read is offered, not built). One added 2026-11-22: `trend-and-relative-momentum` — **REJECTED the same day** (A beats 95% against a 97.5% bar; B 85% and negative 2024+). One added 2026-11-22: `trend-breakout-forward-paper` (OPEN, A run forward on paper with a 300-trade kill rule). Two added 2026-11-22: `average-down-half-gap` (**REJECTED the same day**, gap +0.013R at t 1.82 against t ≥ 2; tail 50% deeper) and `v2-persistence-label` (OPEN, read at 300 v2 trades). One added 2026-11-22: `daily-zone-fade` — **REJECTED the same day** (naive coverage 55% at ±0.25 ADR vs the video's ~88%; fade 66% win, −0.078R net, beats 89%). One added 2026-11-22: `trend-pullback-sweep` — **REJECTED 2026-11-25** (gross −0.009R, net −0.314R, beats 27%; see Status). One added 2026-11-25: `v2-rule-on-lower-timeframes` — **REJECTED 2026-11-25** (1h net −0.028, beats 92%; 15m net −0.269, beats 64%; no v3). One added 2026-11-25: `v2-rule-daily-spot-long` — **REJECTED 2026-11-25** (net +0.354R but random-day longs earn +0.194R; beats 90% against 98.33%). One added 2026-11-25: `breakout-vs-regime-hold` (OPEN, `/holdtest` read due; bar 98.75%). One added 2026-11-26: `openbot-llm-challenger` (OPEN, read at 100 closed trades).
+(OPEN; decided 11-16 on the corrected baseline: TK-cross SHORT passes offline, TK LONG and cloud breakout rejected; a forward paper read is offered, not built). One added 2026-11-22: `trend-and-relative-momentum` — **REJECTED the same day** (A beats 95% against a 97.5% bar; B 85% and negative 2024+). One added 2026-11-22: `trend-breakout-forward-paper` (OPEN, A run forward on paper with a 300-trade kill rule). Two added 2026-11-22: `average-down-half-gap` (**REJECTED the same day**, gap +0.013R at t 1.82 against t ≥ 2; tail 50% deeper) and `v2-persistence-label` (OPEN, read at 300 v2 trades). One added 2026-11-22: `daily-zone-fade` — **REJECTED the same day** (naive coverage 55% at ±0.25 ADR vs the video's ~88%; fade 66% win, −0.078R net, beats 89%). One added 2026-11-22: `trend-pullback-sweep` — **REJECTED 2026-11-25** (gross −0.009R, net −0.314R, beats 27%; see Status). One added 2026-11-25: `v2-rule-on-lower-timeframes` — **REJECTED 2026-11-25** (1h net −0.028, beats 92%; 15m net −0.269, beats 64%; no v3). One added 2026-11-25: `v2-rule-daily-spot-long` — **REJECTED 2026-11-25** (net +0.354R but random-day longs earn +0.194R; beats 90% against 98.33%). One added 2026-11-25: `breakout-vs-regime-hold` — **REJECTED 2026-12-13** (Sharpe +0.95 vs +1.02, beats in 39.1% of resamples, halves split; see Status). One added 2026-11-26: `openbot-llm-challenger` (OPEN, read at 100 closed trades; owner turned OpenBot off 12-18 for token cost, final trade count not yet read). One added 2026-12-19: `funding-rate-steady-farm` (OPEN, `/fundtest` read due; bar 97.5%).
 
 Large rejections worth knowing without opening it: exit-geometry re-cut (was
 believed the biggest lever; measured across 6 variants, does not move),
 tighter entries for win rate, cost-model refinement, LLM in the signal path,
 and the 350-trade sample target.
 
-## Status — 2026-11-26, OpenBot LLM challenger referee built; `/holdtest` read still due
+## Status — 2026-12-19, `/fundtest`, fee-inclusive 3x trade plan & anti-hallucination text scorer built; `/fundtest` & `/diag 720` due
 
 1238 tests green. Working tree clean.
 
@@ -773,6 +773,85 @@ intended ("outcome-defined, not tested", no `padj`, 30-bucket family).
 noise against three multi-week reads, not a reversal. `sess:` gap −1.107
 (already rejected). History 628 rows. No `TELEGRAM_TOKEN_SHARED` in a 24h
 window.
+
+**Built from `@kocer_eth` + `@savipww` guides (2026-12-19, measurement & risk
+math only — live strategy and v2 untouched):**
+- **`/fundtest` (`wolf/fundtest.py`, registry `funding-rate-steady-farm`,
+  OPEN):** offline walk-forward test of hedged Hyperliquid-vs-CEX funding
+  farming (`top 25`, 92d, 5 disjoint 15d OOS folds, 24h embargo gap, 20bps
+  fee + 40bps stress, zero LLM tokens). Compares Rule S (steady: HL paid ≥80%
+  of train hours) vs Rule P (peak: no persistence filter), top 5 equal-weight,
+  against a fold-coherent random-book baseline (500 draws, bar ≥97.5% + both
+  halves + n≥10 + ≥3 active folds). Pre-read calibration caught and fixed two
+  faults before registration: an 8h gap leaked AR(1) boundary noise (`phi=0.90`
+  → 5/40 STEADY false passes, `mean_beats` 59.9%), widened to 24h; independent
+  per-coin side flips cancelled common HL-vs-CEX venue premiums, switched to a
+  fold-coherent side flip per fold. Final calibration (`draws=200`, 15 coins):
+  AR(1) `phi=0.90` + drift `0.00012/hr` + venue premium sd `0.00005` (60
+  seeds) → STEADY pass **0/60** (`mean_beats` 49.7%, inconclusive 35/60), PEAK
+  4/60 (6.7%); iid `phi=0.0` (40 seeds) → STEADY 0/40, PEAK 0/40. **Read due:
+  `/fundtest` after deploy.**
+- **Fee-inclusive 3x trade plan (`wolf/risk_plan.py`, `config.py`,
+  `.env.example`, `/calc`, `TelegramNotifier`):** `LIQ_SAFETY_BUFFER` default
+  raised 2.0 → 3.0; `build_plan` sizes on `risk / (stop_dist + cost)`, warns
+  when round-trip fees exceed 20% of risk, and prints cost-adjusted break-even
+  win rate `(L + c) / (W + L)` when `tp` is present. Display/sizing aid only;
+  no signal or gate changed.
+- **Anti-hallucination text scorer foundation (`wolf/news/scorer.py`):**
+  `score (-2..+2) × relevance × novelty` with verbatim multi-word quote
+  verification (missing/short quote zeroes signal & tags `[GUESS]`), version
+  stamping (`prompt_hash`, `model_version`, `scored_at`), multi-run sign
+  disagreement check (`unclear=True`), `calibration_table`, and
+  `breakeven_hit_rate`. **Not wired into `Screener` or `Tracker`** (Rule 1 &
+  Rule 4).
+- **`/jev` on-demand TypeSafe evaluator (`wolf/jev.py`, `TYPESAFE_API_KEY`):**
+  sends the rendered `WOLF-DIAG` digest (default `720h`) to
+  `POST /v1/systemone` with 8 atomic `noul` checks + 1 `choice`
+  (`real_money_action`), graded side by side against Wolf's deterministic
+  ground truth from `diag`. Also supports `/jev ask <pertanyaan>` for a single
+  `noul` question from a phone. Uses `requests` only; post-hoc evaluator,
+  never touches signals, detectors, gates, or v2.
+- **Explicitly NOT built:** kill switch on a paper bot, live LLM news veto,
+  the `@savipww` 30-trade scale-up / 180-day backtest standards, and the
+  Telegram referral prompt. Telegram signal muting was deferred by the owner
+  ("telegram belakangan"). OpenBot was turned off by the owner on 12-18 for
+  token cost (final `/openbot` count not yet read).
+- **Due next:** `/fundtest` after merge/deploy, and `/diag 720` ~2026-12-20.
+
+**`/holdtest` read (2026-12-13, pre-registered) → REJECTED (no difference
+shown).** Spot daily, 2019-07-25 → 2026-12-12 (2,697 days, 10bps a side, no
+funding):
+- **B (breakout, 418 trades):** Sharpe **+0.95**, CAGR +17.8%, total +235%,
+  max DD 27.3%, in market 14%.
+- **H (regime hold while BTC > 300d mean):** Sharpe **+1.02**, CAGR +59.4%,
+  total +3031%, max DD 68.6%, in market 67%.
+- **BTC buy&hold (context only, not tested):** Sharpe +0.66, CAGR +23.7%,
+  total +381%, max DD 76.6%.
+- **Halves (split 2023-04-03):** first half B +1.49 vs H +1.32; second half
+  B **+0.32** vs H **+0.65**.
+- **Test:** Sharpe(B) > Sharpe(H) in **39.1%** of 30-day block resamples
+  (bar ≥98.75% + both halves for breakout; ≤1.25% + both halves for hold).
+- Every point of the pre-read prediction held: no difference shown, H higher
+  total and deeper DD, B lower exposure, and B's Sharpe decayed sharply in
+  the second half. The breakout does not earn its complexity. **Caveat on H:**
+  H's +3031% / Sharpe +1.02 was not tested against a random baseline here,
+  carries a 68.6% max DD, and is context only — not a real-money green light.
+  Registry `breakout-vs-regime-hold` → REJECTED; `OPENBOT_BRIEF.md` updated.
+
+**`/beta` disjoint replication (2026-12-13, whole log) → REPLICATES 11-02;
+closed.** 499 of 499 trades over 26 days (~11-17 → 12-13, completely disjoint
+from the 11-02 read), Binance 1000 bars, 0 outside history, 4 clipped at ±3R.
+Slope b **+0.75** (se 0.05, t +14.53 clustered, nom +13.45, df 25), **R² 0.27**.
+**meanR +0.050 = from BTC +0.078 (x̄ +0.103) + rest −0.028; rest net −0.113.**
+WITH 240 trades (+0.529) vs AGAINST 259 (−0.394) — **WITH rate 48.1%** (under
+half). ETH agrees identically (b +0.75, t +12.83, R² 0.27, from ETH +0.065,
+rest −0.015). Every group `padj` ≥ 0.684 (SHORT +0.196 is +0.148 from BTC;
+PREDUMP +0.378 is +0.268 from BTC, rest net +0.041; LONG −0.072, rest net
+−0.178). Same story as 11-02 (−0.055 gross / −0.142 net): raw gross looks
+positive (+0.050R) only because BTC tailwind paid +0.078R on shorts, while the
+bot itself picked BTC's side less than half the time; strip BTC out and the
+remainder loses ~−0.11R net. Real-money pause stands. One planned disjoint
+re-read complete; `/beta` is closed.
 
 **OpenBot challenger built (2026-11-26, "b aja bro, kita lihat seberapa
 gacor").** The owner wants a second project in the OpenBot desktop app
@@ -2025,6 +2104,9 @@ Entry point `python -m wolf.main` (Procfile worker). Wiring lives only in
 | `wolf/trendtest.py` | offline backtest of the two replacement candidates: BTC-regime trend breakout (shift baseline) and weekly relative momentum (random-book baseline), 2024 cut (`/trendtest`) |
 | `wolf/lowtftest.py` | v2's rule bar for bar on 1h / 15m (rejected) and 1d spot long-only vs the same trades on random days (`/trendtest 1h`, `/trendtest 15m`, `/trendtest 1d`) |
 | `wolf/holdtest.py` | spot daily portfolios: v2's breakout vs holding the basket while BTC > its 300-day mean, paired block-bootstrap Sharpe (`/holdtest`) |
+| `wolf/fundtest.py` | offline walk-forward hedged funding-rate farming test: Hyperliquid vs Bybit/OKX/Binance, 15d→24h gap→15d ×5, steady ≥80% vs peak, fold-coherent random baseline (`/fundtest`) |
+| `wolf/news/scorer.py` | anti-hallucination text scorer foundation (`score × relevance × novelty`, verbatim quote check, version stamp, disagreement check, calibration) — measurement-only, not on signal path |
+| `wolf/jev.py` | 🧠 on-demand TypeSafe Jev (`POST /v1/systemone`) evaluator over `/diag`: 8 atomic `noul` + 1 `choice` graded vs Wolf's deterministic ground truth (`/jev [jam]`, `/jev ask <q>`) |
 | `wolf/openbot.py` | 🤖 referee for an outside LLM agent's calls (`/ob`, `POST /openbot/signals`): Wolf sets the entry, grades on 15m, own ledger `openbot_paper`, `/openbot` vs v2 vs old bot |
 | `wolf/v2.py` | 🧪 v2: trendtest candidate A run forward on paper (own ledger `v2_paper`, High-Conviction topic, `/v2`, 300-trade kill rule) |
 | `wolf/addtest.py` | paired offline test of averaging down (one lot at 0.5R adverse, closed alone at the half-gap target) on `/trendtest` A's entries (`/addtest`) |

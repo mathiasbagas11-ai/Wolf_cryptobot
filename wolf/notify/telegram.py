@@ -108,6 +108,7 @@ class TelegramNotifier:
         risk_pct: float = 2.0,
         start_balance: float = 1000.0,
         ladder=None,
+        round_trip_bps: float = 0.0,
     ) -> None:
         self._settings = settings
         #: False while v2 owns the High-Conviction topic, so TRAP stays on its
@@ -124,6 +125,7 @@ class TelegramNotifier:
         self._risk_pct = risk_pct
         self._start_balance = start_balance
         self._ladder = ladder or LadderSettings()
+        self._round_trip_bps = round_trip_bps
 
     @property
     def enabled(self) -> bool:
@@ -503,6 +505,8 @@ class TelegramNotifier:
             max_leverage=self._risk.max_leverage,
             mmr=self._risk.maintenance_margin_rate,
             buffer=self._risk.liq_safety_buffer,
+            round_trip_bps=self._round_trip_bps,
+            tp=s.tp,
         )
         if plan is None:
             return ""

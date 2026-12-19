@@ -48,6 +48,9 @@ _HELP = (
     "<code>/trendtest 1h</code> / <code>/trendtest 15m</code> — aturan v2 di TF rendah (calon v3, ~3–5 min); "
     "<code>/trendtest 1d</code> — aturan v2 di 1D, spot, long only saat BTC naik (~1 min)\n"
     "<code>/holdtest</code> — spot: breakout v2 vs cuma pegang koin selama BTC di atas rata-rata 300 hari (~2 min)\n"
+    "<code>/fundtest</code> — tes walk-forward funding-rate farming Hyperliquid vs CEX (~1–2 min, offline)\n"
+    "<code>/jev [jam]</code> — 🧠 minta Jev (TypeSafe) audit kartu /diag vs kode Wolf (default 720j); "
+    "<code>/jev ask &lt;pertanyaan&gt;</code> — tanya 1 pertanyaan Ya/Tidak ke Jev\n"
     "<code>/montecarlo</code> — how deep the losing run could get, net of costs "
     "(add a strategy, e.g. <code>/montecarlo MOMENTUM</code>)\n"
     "<code>/mae</code> — how far trades went for and against them before closing "
@@ -121,6 +124,8 @@ class CommandRouter:
             return self._lowtftest(arg) if arg else self._trendtest()
         if cmd == "holdtest":
             return self._holdtest()
+        if cmd == "fundtest":
+            return self._fundtest()
         if cmd in ("mae", "mfe", "excursion"):
             return self._excursion(arg)
         if cmd == "beta":
@@ -139,6 +144,8 @@ class CommandRouter:
             return self._ai()
         if cmd == "diag":
             return self._diag(arg)
+        if cmd == "jev":
+            return self._jev(arg)
         if cmd in ("tested", "hypotheses"):
             return self._tested()
         if cmd == "rebank":
@@ -298,6 +305,75 @@ class CommandRouter:
             log.exception("Diagnostics digest failed")
             return "⚠️ Diagnostics failed — see logs."
         return f"<pre>{esc(digest)}</pre>"
+
+    def _jev(self, arg: str) -> str:
+        """On-demand TypeSafe Jev evaluator over the diagnostic card (see wolf.jev)."""
+        from wolf.app import ai_status
+        from wolf.diagnose import diagnose, render_digest
+        from wolf.jev import (
+            DEFAULT_WINDOW_HOURS,
+            JevError,
+            ask_diag,
+            evaluate_diag,
+            render_ask,
+            render_eval,
+        )
+
+        settings = self._app.settings
+        api_key = getattr(settings, "typesafe_api_key", "")
+        if not (api_key or "").strip():
+            return (
+                "⚠️ <code>TYPESAFE_API_KEY</code> belum diset. "
+                "Ambil API key dari TypeSafe console, tambahin di Railway Variables, "
+                "lalu ketik <code>/jev</code> atau <code>/jev ask &lt;pertanyaan&gt;</code>."
+            )
+
+        raw_arg = (arg or "").strip()
+        is_ask = raw_arg.lower() == "ask" or raw_arg.lower().startswith("ask ")
+        hours = DEFAULT_WINDOW_HOURS
+        question = ""
+        if is_ask:
+            question = raw_arg[3:].strip()
+            if not question:
+                return "⚠️ Pakai: <code>/jev ask apakah biaya bikin bot rugi?</code>"
+        elif raw_arg:
+            try:
+                hours = float(raw_arg)
+            except ValueError:
+                return (
+                    "⚠️ Pakai: <code>/jev</code>, <code>/jev 720</code>, "
+                    "atau <code>/jev ask &lt;pertanyaan&gt;</code>"
+                )
+
+        try:
+            diag = diagnose(
+                self._app.tracker,
+                window_hours=hours,
+                round_trip_bps=settings.round_trip_cost_bps,
+                taker_fee_bps=settings.taker_fee_bps,
+                max_cost_r=settings.max_cost_r,
+                tp1_banks_win=settings.tracker.tp1_banks_win,
+                state_dir=settings.state_dir,
+                ai_available=ai_status(self._app)["available"],
+            )
+            digest = render_digest(diag)
+        except Exception:
+            log.exception("Diagnostics build failed for /jev")
+            return "⚠️ Gagal bikin kartu diagnostik — see logs."
+
+        model = getattr(settings, "typesafe_model", "jev-latest")
+        base_url = getattr(settings, "typesafe_base_url", "https://api.typesafe.ai")
+        try:
+            if is_ask:
+                rep = ask_diag(question, digest, hours, api_key=api_key, model=model, base_url=base_url)
+                return f"<pre>{esc(render_ask(rep))}</pre>"
+            rep = evaluate_diag(diag, digest, api_key=api_key, model=model, base_url=base_url)
+            return f"<pre>{esc(render_eval(rep))}</pre>"
+        except JevError as exc:
+            return f"⚠️ Jev error: <code>{esc(str(exc))}</code>"
+        except Exception:
+            log.exception("Jev evaluation failed")
+            return "⚠️ Jev gagal — see logs."
 
     def _rebank(self, arg: str) -> str:
         """Re-book timeout outcomes that banked a rung, from the chat.
@@ -462,6 +538,8 @@ class CommandRouter:
             max_leverage=risk.max_leverage,
             mmr=risk.maintenance_margin_rate,
             buffer=risk.liq_safety_buffer,
+            round_trip_bps=getattr(self._app.settings, "round_trip_cost_bps", 0.0),
+            tp=cand.tp,
         )
         if plan is None:
             return f"⚠️ Could not size <b>{esc(symbol)}</b> (bad geometry)."
@@ -658,6 +736,17 @@ class CommandRouter:
             log.exception("Hold backtest failed")
             return "⚠️ Backtest failed — see logs."
         return f"<pre>{esc(holdtest.render(report))}</pre>"
+
+    def _fundtest(self) -> str:
+        """Offline walk-forward funding-rate farming test (see wolf.fundtest)."""
+        from wolf import fundtest
+
+        try:
+            report = fundtest.backtest()
+        except Exception:
+            log.exception("Funding backtest failed")
+            return "⚠️ Backtest failed — see logs."
+        return f"<pre>{esc(fundtest.render(report))}</pre>"
 
     def _lowtftest(self, arg: str) -> str:
         """v2's rule bar for bar on 1h or 15m, offline (see wolf.lowtftest)."""
