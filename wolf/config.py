@@ -1028,6 +1028,10 @@ class Settings:
     glassnode_api_key: str = ""
     supabase_url: str = ""
     supabase_anon_key: str = ""
+    # TypeSafe Jev (on-demand /jev evaluator only — never on the signal path).
+    typesafe_api_key: str = ""
+    typesafe_model: str = "jev-latest"
+    typesafe_base_url: str = "https://api.typesafe.ai"
 
     log_level: str = "INFO"
 
@@ -1296,6 +1300,9 @@ class Settings:
             glassnode_api_key=_env_str("GLASSNODE_API_KEY"),
             supabase_url=_env_str("SUPABASE_URL"),
             supabase_anon_key=_env_str("SUPABASE_ANON_KEY"),
+            typesafe_api_key=_env_str("TYPESAFE_API_KEY"),
+            typesafe_model=_env_str("TYPESAFE_DEFAULT_MODEL", "jev-latest"),
+            typesafe_base_url=_env_str("TYPESAFE_BASE_URL", "https://api.typesafe.ai"),
             log_level=_env_str("LOG_LEVEL", "INFO"),
             timezone=_env_str("TIMEZONE", "Asia/Jakarta"),
             min_signal_rr=_env_float("MIN_SIGNAL_RR", 2.5),

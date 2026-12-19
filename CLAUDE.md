@@ -804,6 +804,13 @@ math only — live strategy and v2 untouched):**
   disagreement check (`unclear=True`), `calibration_table`, and
   `breakeven_hit_rate`. **Not wired into `Screener` or `Tracker`** (Rule 1 &
   Rule 4).
+- **`/jev` on-demand TypeSafe evaluator (`wolf/jev.py`, `TYPESAFE_API_KEY`):**
+  sends the rendered `WOLF-DIAG` digest (default `720h`) to
+  `POST /v1/systemone` with 8 atomic `noul` checks + 1 `choice`
+  (`real_money_action`), graded side by side against Wolf's deterministic
+  ground truth from `diag`. Also supports `/jev ask <pertanyaan>` for a single
+  `noul` question from a phone. Uses `requests` only; post-hoc evaluator,
+  never touches signals, detectors, gates, or v2.
 - **Explicitly NOT built:** kill switch on a paper bot, live LLM news veto,
   the `@savipww` 30-trade scale-up / 180-day backtest standards, and the
   Telegram referral prompt. Telegram signal muting was deferred by the owner
@@ -2099,6 +2106,7 @@ Entry point `python -m wolf.main` (Procfile worker). Wiring lives only in
 | `wolf/holdtest.py` | spot daily portfolios: v2's breakout vs holding the basket while BTC > its 300-day mean, paired block-bootstrap Sharpe (`/holdtest`) |
 | `wolf/fundtest.py` | offline walk-forward hedged funding-rate farming test: Hyperliquid vs Bybit/OKX/Binance, 15d→24h gap→15d ×5, steady ≥80% vs peak, fold-coherent random baseline (`/fundtest`) |
 | `wolf/news/scorer.py` | anti-hallucination text scorer foundation (`score × relevance × novelty`, verbatim quote check, version stamp, disagreement check, calibration) — measurement-only, not on signal path |
+| `wolf/jev.py` | 🧠 on-demand TypeSafe Jev (`POST /v1/systemone`) evaluator over `/diag`: 8 atomic `noul` + 1 `choice` graded vs Wolf's deterministic ground truth (`/jev [jam]`, `/jev ask <q>`) |
 | `wolf/openbot.py` | 🤖 referee for an outside LLM agent's calls (`/ob`, `POST /openbot/signals`): Wolf sets the entry, grades on 15m, own ledger `openbot_paper`, `/openbot` vs v2 vs old bot |
 | `wolf/v2.py` | 🧪 v2: trendtest candidate A run forward on paper (own ledger `v2_paper`, High-Conviction topic, `/v2`, 300-trade kill rule) |
 | `wolf/addtest.py` | paired offline test of averaging down (one lot at 0.5R adverse, closed alone at the half-gap target) on `/trendtest` A's entries (`/addtest`) |
