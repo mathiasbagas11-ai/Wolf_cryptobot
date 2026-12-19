@@ -48,6 +48,7 @@ _HELP = (
     "<code>/trendtest 1h</code> / <code>/trendtest 15m</code> — aturan v2 di TF rendah (calon v3, ~3–5 min); "
     "<code>/trendtest 1d</code> — aturan v2 di 1D, spot, long only saat BTC naik (~1 min)\n"
     "<code>/holdtest</code> — spot: breakout v2 vs cuma pegang koin selama BTC di atas rata-rata 300 hari (~2 min)\n"
+    "<code>/fundtest</code> — tes walk-forward funding-rate farming Hyperliquid vs CEX (~1–2 min, offline)\n"
     "<code>/montecarlo</code> — how deep the losing run could get, net of costs "
     "(add a strategy, e.g. <code>/montecarlo MOMENTUM</code>)\n"
     "<code>/mae</code> — how far trades went for and against them before closing "
@@ -121,6 +122,8 @@ class CommandRouter:
             return self._lowtftest(arg) if arg else self._trendtest()
         if cmd == "holdtest":
             return self._holdtest()
+        if cmd == "fundtest":
+            return self._fundtest()
         if cmd in ("mae", "mfe", "excursion"):
             return self._excursion(arg)
         if cmd == "beta":
@@ -462,6 +465,8 @@ class CommandRouter:
             max_leverage=risk.max_leverage,
             mmr=risk.maintenance_margin_rate,
             buffer=risk.liq_safety_buffer,
+            round_trip_bps=getattr(self._app.settings, "round_trip_cost_bps", 0.0),
+            tp=cand.tp,
         )
         if plan is None:
             return f"⚠️ Could not size <b>{esc(symbol)}</b> (bad geometry)."
@@ -658,6 +663,17 @@ class CommandRouter:
             log.exception("Hold backtest failed")
             return "⚠️ Backtest failed — see logs."
         return f"<pre>{esc(holdtest.render(report))}</pre>"
+
+    def _fundtest(self) -> str:
+        """Offline walk-forward funding-rate farming test (see wolf.fundtest)."""
+        from wolf import fundtest
+
+        try:
+            report = fundtest.backtest()
+        except Exception:
+            log.exception("Funding backtest failed")
+            return "⚠️ Backtest failed — see logs."
+        return f"<pre>{esc(fundtest.render(report))}</pre>"
 
     def _lowtftest(self, arg: str) -> str:
         """v2's rule bar for bar on 1h or 15m, offline (see wolf.lowtftest)."""

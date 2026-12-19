@@ -210,6 +210,7 @@ def build_application(settings: Settings | None = None) -> Application:
         risk=settings.risk, account=account,
         risk_pct=settings.paper_risk_pct, start_balance=settings.paper_start_balance,
         ladder=settings.ladder,
+        round_trip_bps=settings.round_trip_cost_bps,
     )
     learning = LearningEngine(store, settings.learning) if settings.learning.enabled else None
     tracker = Tracker(

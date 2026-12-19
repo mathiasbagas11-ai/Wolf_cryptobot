@@ -404,7 +404,7 @@ class RiskSettings:
     maintenance_margin_rate: float = 0.005
     # Liquidation must sit at least this many times the stop distance away, so
     # the stop is always hit first with comfortable room to spare.
-    liq_safety_buffer: float = 2.0
+    liq_safety_buffer: float = 3.0
 
 
 @dataclass(frozen=True)
@@ -1234,7 +1234,7 @@ class Settings:
             plan_enabled=_env_bool("TRADE_PLAN_ENABLED", True),
             max_leverage=_env_int("MAX_LEVERAGE", 10),
             maintenance_margin_rate=_env_float("MAINTENANCE_MARGIN_RATE", 0.005),
-            liq_safety_buffer=_env_float("LIQ_SAFETY_BUFFER", 2.0),
+            liq_safety_buffer=_env_float("LIQ_SAFETY_BUFFER", 3.0),
         )
         universe = UniverseSettings(
             dynamic=_env_bool("UNIVERSE_DYNAMIC", True),

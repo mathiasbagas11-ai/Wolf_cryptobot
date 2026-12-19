@@ -26,11 +26,53 @@ def test_leverage_capped_and_liquidation_safe():
 
 
 def test_wide_stop_lowers_leverage():
-    # 20% stop -> safe leverage must drop well below the cap.
-    p = build_plan(100, 80, is_long=True, balance=1000, risk_pct=2.0, max_leverage=10)
+    # 20% stop at 2x buffer -> safe leverage must drop to 2.
+    p = build_plan(100, 80, is_long=True, balance=1000, risk_pct=2.0, max_leverage=10, buffer=2.0)
     assert p.leverage == 2
     assert p.liq_safe
     assert p.notional == 100.0  # 20 / 0.20
+
+
+def test_default_three_x_liquidation_buffer_cuts_leverage_before_stop():
+    # 20% stop at default 3x buffer: denom = 0.605 -> max leverage 1x.
+    p = build_plan(100, 80, is_long=True, balance=1000, risk_pct=2.0, max_leverage=10)
+    assert p.leverage == 1
+    assert p.liq_safe
+    # 3% stop at default 3x buffer: denom = 0.095 -> 10x max.
+    p3 = build_plan(100, 97, is_long=True, balance=1000, risk_pct=1.0, max_leverage=10)
+    assert p3.leverage == 10
+    assert p3.liq_safe
+
+
+def test_fee_inclusive_sizing_caps_stop_plus_fee_loss_at_risk_amount():
+    p = build_plan(
+        100, 99, is_long=True, balance=1000, risk_pct=1.0,
+        max_leverage=10, round_trip_bps=20.0,
+    )
+    # risk = $10, stop = 1%, cost = 0.2% -> notional = $10 / 0.012 = $833.33
+    assert abs(p.notional - 833.33) < 0.02
+    assert abs(p.notional * (0.01 + 0.002) - 10.0) < 0.01
+    assert abs(p.fee_pct_of_risk - 16.7) < 0.2
+    assert not p.fee_warning
+
+
+def test_fee_warning_flags_when_fees_exceed_twenty_percent_of_risk():
+    p = build_plan(
+        100, 99.5, is_long=True, balance=1000, risk_pct=1.0,
+        max_leverage=10, round_trip_bps=20.0,
+    )
+    # stop = 0.5%, cost = 0.2% -> fee share = 0.2 / 0.7 = 28.6%
+    assert p.fee_pct_of_risk > 20.0
+    assert p.fee_warning
+
+
+def test_breakeven_win_rate_matches_cost_adjusted_formula():
+    # 1% win / 1% loss / 0.10% cost (10bps) -> (1 + 0.1) / 2 = 55.0%
+    p1 = build_plan(100, 99, is_long=True, balance=1000, risk_pct=1.0, round_trip_bps=10.0, tp=101)
+    assert p1.breakeven_wr_pct == 55.0
+    # 2% win / 1% loss / 0.10% cost (10bps) -> (1 + 0.1) / 3 = 36.7%
+    p2 = build_plan(100, 99, is_long=True, balance=1000, risk_pct=1.0, round_trip_bps=10.0, tp=102)
+    assert p2.breakeven_wr_pct == 36.7
 
 
 def test_extreme_stop_flagged_unsafe():
@@ -53,10 +95,13 @@ def test_build_plan_rejects_bad_inputs():
 
 
 # ── /calc command ────────────────────────────────────────────────────────────
-def _calc_app(candidate):
+def _calc_app(candidate, round_trip_cost_bps=None):
     analyze = SimpleNamespace(latest_setup=lambda sym: candidate)
     account = SimpleNamespace(balance=1000.0)
-    settings = SimpleNamespace(risk=RiskSettings(), paper_risk_pct=2.0)
+    ns = dict(risk=RiskSettings(), paper_risk_pct=2.0)
+    if round_trip_cost_bps is not None:
+        ns["round_trip_cost_bps"] = round_trip_cost_bps
+    settings = SimpleNamespace(**ns)
     return SimpleNamespace(analyze=analyze, account=account, settings=settings)
 
 
@@ -65,6 +110,13 @@ def test_calc_with_setup():
     out = CommandRouter(_calc_app(cand)).handle("/calc BTC 500")
     assert "TRADE PLAN" in out and "Leverage" in out
     assert "BTCUSDT LONG" in out
+    assert "BE WR" in out
+
+
+def test_calc_shows_fee_share_and_warning_when_cost_bps_set():
+    cand = SimpleNamespace(entry_price=100, sl=99.5, tp=101, direction="LONG", strategy="SCALP")
+    out = CommandRouter(_calc_app(cand, round_trip_cost_bps=20.0)).handle("/calc BTC 500")
+    assert "Biaya 20bps" in out and "fee >20% risk" in out and "BE WR" in out
 
 
 def test_calc_no_setup():
