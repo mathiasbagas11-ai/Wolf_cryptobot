@@ -309,11 +309,29 @@ def build_application(settings: Settings | None = None) -> Application:
         if settings.universe.dynamic
         else None
     )
+    jev_judge = None
+    if settings.jev_signal_monitor and (settings.typesafe_api_key or "").strip():
+        from wolf.jev import JevSignalJudge
+
+        jev_judge = JevSignalJudge(
+            settings.typesafe_api_key,
+            model=settings.typesafe_model,
+            base_url=settings.typesafe_base_url,
+            timeout=settings.http_timeout,
+            round_trip_bps=settings.round_trip_cost_bps,
+            taker_fee_bps=settings.taker_fee_bps,
+        )
+        log.info(
+            "Jev per-signal monitor ready — model=%s (monitor mode, never blocks)",
+            settings.typesafe_model,
+        )
+
     detectors = default_detectors(ladder=settings.ladder, flow_veto=settings.flow_veto)
     screener = Screener(
         client, tracker, detectors, notifier=notifier,
         context_provider=context_provider,
         validator=validator,
+        jev_judge=jev_judge,
         veto_min_confidence=settings.ai.veto_min_confidence,
         regime_provider=regime_provider,
         macro_provider=macro_provider,

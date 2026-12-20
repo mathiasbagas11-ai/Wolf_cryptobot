@@ -551,7 +551,7 @@ _COLLECTOR_KEYS = {
 #: — an all-NONE column means the engine simply had nothing to say, which is a
 #: finding rather than an outage, and quoting a collector status for it would
 #: name a fault that does not exist.
-_NO_COLLECTOR = ("learn", "conv", "liq", "combo", "sess")
+_NO_COLLECTOR = ("learn", "conv", "liq", "combo", "sess", "jev")
 
 
 def _collector_status(tracker, key: str) -> str:
@@ -988,6 +988,24 @@ def diagnose(
         overlap,
     )
 
+    # TypeSafe Jev per-signal monitor buckets. Kept empty until at least one
+    # signal carries a Jev verdict so historical windows do not add a NO_JEV
+    # row to the BH-FDR family. Once populated, LAYAK/RAGU/SKIP/ERR (and NO_JEV
+    # on mixed windows) are scored beside measured fee+spread costs, and the
+    # LAYAK-SKIP contrast joins the same FDR family as ai:CONFIRM-REJECT.
+    _jev_label = lambda o: (getattr(o, "jev_verdict", "") or "NO_JEV")
+    _raw_jev = _buckets_by(_jev_label)
+    by_jev_verdict = (
+        _with_measured_cost(_raw_jev, _jev_label)
+        if any(k != "NO_JEV" for k in _raw_jev)
+        else {}
+    )
+    jev_edge = mean_gap(
+        [r_multiple_of(o) for o in traded if getattr(o, "jev_verdict", "") == "LAYAK"],
+        [r_multiple_of(o) for o in traded if getattr(o, "jev_verdict", "") == "SKIP"],
+        overlap,
+    )
+
     # Whale stance crossed with strategy, because the one-dimensional split
     # cannot tell a real effect from a bookkeeping artefact. If the strategies
     # that lose are also the ones whose signals whales happen to agree with,
@@ -1029,6 +1047,15 @@ def diagnose(
         if traded else 0.0
     )
 
+    jev_verdicts: dict[str, int] = {}
+    if by_jev_verdict:
+        for o in traded:
+            jkey = getattr(o, "jev_verdict", "") or "NO_JEV"
+            jev_verdicts[jkey] = jev_verdicts.get(jkey, 0) + 1
+    jev_ran = sum(v for k, v in jev_verdicts.items() if k != "NO_JEV")
+    jev_errors = jev_verdicts.get("ERR", 0)
+    jev_error_rate = (jev_errors / jev_ran) if jev_ran else 0.0
+
     # Multiplicity. Every bucket above carries its own t, and a reader scanning
     # a dozen of them for the convincing one is running a dozen tests while
     # judging each at the bar for a single test. At eleven buckets and p<0.05
@@ -1055,8 +1082,12 @@ def diagnose(
                 by_learning_action, by_evidence,
                 {k: v for k, v in by_conviction.items() if k not in OUTCOME_DEFINED_CONV},
                 by_liquidity, by_combo, by_session]
+    if by_jev_verdict:
+        families.append(by_jev_verdict)
     if ai_edge is not None:
         families.append({"ai_edge": ai_edge})
+    if jev_edge is not None:
+        families.append({"jev_edge": jev_edge})
     if combo_edge is not None:
         families.append({"combo_edge": combo_edge})
     if session_edge is not None:
@@ -1101,6 +1132,8 @@ def diagnose(
             f"AI_DEGRADED({ai_abstained}/{ai_ran}={ai_failure_rate:.0%}"
             + (f" {detail}" if detail else "") + ")"
         )
+    if jev_ran and jev_error_rate > AI_DEGRADED_ABSTAIN_RATE:
+        flags.append(f"JEV_DEGRADED({jev_errors}/{jev_ran}={jev_error_rate:.0%})")
     if ai_available is False:
         flags.append("AI_CLIENT_UNAVAILABLE")
     unpriced = status_counts.get(Status.EXPIRED.value, 0)
@@ -1154,6 +1187,7 @@ def diagnose(
         "whale_by_strategy": whale_by_strategy,
         "by_onchain_bias": by_onchain_bias,
         "by_ai_verdict": by_ai_verdict,
+        "by_jev_verdict": by_jev_verdict,
         "by_learning_action": by_learning_action,
         "by_evidence": by_evidence,
         "by_conviction": by_conviction,
@@ -1163,6 +1197,7 @@ def diagnose(
         "by_session": by_session,
         "session_edge": session_edge,
         "ai_edge": ai_edge,
+        "jev_edge": jev_edge,
         "collector_status": {
             label: _collector_status(tracker, key)
             for label, key in _COLLECTOR_KEYS.items()
@@ -1171,6 +1206,8 @@ def diagnose(
         "ai_verdicts": ai_verdicts,
         "ai_abstain_reasons": abstain_reasons,
         "ai_failure_rate": round(ai_failure_rate, 3),
+        "jev_verdicts": jev_verdicts,
+        "jev_error_rate": round(jev_error_rate, 3),
         "concurrency": conc,
         "flags": flags,
         "token_conflict": shared_token,
@@ -1342,6 +1379,7 @@ def render_digest(diag: dict) -> str:
         ("whale", "NO_DATA", diag.get("by_whale_stance") or {}),
         ("onchain", "NO_DATA", diag.get("by_onchain_bias") or {}),
         ("ai", "NO_AI", diag.get("by_ai_verdict") or {}),
+        ("jev", "NO_JEV", diag.get("by_jev_verdict") or {}),
         ("learn", "NONE", diag.get("by_learning_action") or {}),
         ("evidence", "UNRECORDED", diag.get("by_evidence") or {}),
         ("conv", "UNRANKED", diag.get("by_conviction") or {}),
@@ -1408,6 +1446,15 @@ def render_digest(diag: dict) -> str:
             f"eff={gap['eff_n']} nom_t={gap['t_nominal']:+.2f})"
         )
 
+    jgap = diag.get("jev_edge")
+    if jgap:
+        lines.append(
+            f"{'jev:LAYAK-SKIP':<22} gap={jgap['gap_r']:+.3f}R "
+            f"se={jgap['se_r']:.3f} t={jgap['t']:+.2f} df={jgap['df']} "
+            f"{_fdr_col(jgap)}(n={jgap['n_a']}v{jgap['n_b']} "
+            f"eff={jgap['eff_n']} nom_t={jgap['t_nominal']:+.2f})"
+        )
+
     # Cross-tab, printed only when a whale stance actually varies within a
     # strategy — that is the only case where it can separate a whale effect
     # from the strategy mix, and the only case worth the extra lines.
@@ -1468,6 +1515,10 @@ def render_digest(diag: dict) -> str:
             lines.append(f"         abstained on {rate:.0%} of the signals it ran on:")
             for reason, count in list(reasons.items())[:3]:
                 lines.append(f"           x{count} {reason}")
+    if diag.get("jev_verdicts"):
+        lines.append(
+            "jev      " + " ".join(f"{k}={v}" for k, v in sorted(diag["jev_verdicts"].items()))
+        )
     if diag["flags"]:
         lines.append("flags    " + " ".join(diag["flags"]))
     if diag.get("token_conflict"):
@@ -1479,10 +1530,10 @@ def render_digest(diag: dict) -> str:
     n_family = -sum(1 for k in (diag.get("by_conviction") or {}) if k in OUTCOME_DEFINED_CONV) + sum(
         len(diag.get(k) or {})
         for k in ("by_strategy", "by_whale_stance", "by_onchain_bias",
-                  "by_ai_verdict", "by_learning_action", "by_evidence",
+                  "by_ai_verdict", "by_jev_verdict", "by_learning_action", "by_evidence",
                   "by_conviction", "by_liquidity", "by_combo", "by_session")
-    ) + (1 if diag.get("ai_edge") else 0) + (1 if diag.get("combo_edge") else 0) \
-        + (1 if diag.get("session_edge") else 0)
+    ) + (1 if diag.get("ai_edge") else 0) + (1 if diag.get("jev_edge") else 0) \
+        + (1 if diag.get("combo_edge") else 0) + (1 if diag.get("session_edge") else 0)
     if n_family:
         lines.append(
             f"fdr      padj = p across all {n_family} buckets at FDR "

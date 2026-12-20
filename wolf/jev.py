@@ -1,18 +1,22 @@
-"""On-demand TypeSafe Jev evaluator for diagnostic cards (``/jev``).
+"""TypeSafe Jev evaluator for diagnostic cards (``/jev``) and signal monitoring.
 
 Calls TypeSafe's System One API (``POST /v1/systemone``) with typed ``noul``
-(yes/no probability in ``[0, 1]``) and ``choice`` primitives against the
-rendered ``WOLF-DIAG`` digest, and scores each answer side by side against
-Wolf's own deterministic ground truth computed from the ``diag`` dict.
+(yes/no probability in ``[0, 1]``) and ``choice`` primitives:
 
-Strictly a post-hoc evaluator: it never touches signals, detectors, gates, or
-v2 (Rule 1 & Rule 4), and uses only ``requests`` (no extra SDK dependency).
+* ``/jev`` — on-demand audit of the rendered ``WOLF-DIAG`` digest, scored side
+  by side against Wolf's own deterministic ground truth.
+* ``JevSignalJudge`` — optional monitor-only per-signal judge that attaches a
+  ``LAYAK`` / ``RAGU`` / ``SKIP`` stamp to each emitted signal for later
+  measurement in ``/diag`` (``jev:LAYAK-SKIP``).
+
+Strictly monitor / post-hoc only: it never blocks, vetoes, re-prices, or alters
+signals, detectors, gates, or v2 (Rule 1 & Rule 4), and uses only ``requests``.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 import requests
 
@@ -431,3 +435,335 @@ def render_ask(report: dict[str, Any]) -> str:
         "note     Evaluator only — tidak menyentuh sinyal, gate, atau v2.",
     ]
     return "\n".join(lines)
+
+
+# ── Per-signal monitor-only judge ("Hakim Stempel") ─────────────────────
+# Runs after all deterministic gates and ONLY annotates the signal with a
+# LAYAK / RAGU / SKIP verdict for later statistical grading in /diag. It never
+# drops, vetoes, or modifies any signal, stop, target, or v2 position.
+
+SIGNAL_QUESTIONS: dict[str, dict[str, Any]] = {
+    "trend_aligned": {
+        "type": "noul",
+        "instructions": (
+            "Is this trading setup aligned with the broader market regime "
+            "(not against_regime, not bounce_flagged, and onchain_bias not directly opposing direction)?"
+        ),
+        "criteria": {
+            "true": "against_regime is false, bounce_flagged is false, and on-chain bias does not directly oppose the signal direction",
+            "false": "Signal fights the market regime, carries bounce_flagged risk, or contradicts on-chain bias",
+        },
+    },
+    "cost_and_rr_clean": {
+        "type": "noul",
+        "instructions": (
+            "Does this setup have clean reward-to-risk geometry and tolerable trading costs "
+            "(rr >= 2.5 and est_cost_r < 0.15)?"
+        ),
+        "criteria": {
+            "true": "rr is at least 2.5 and est_cost_r is below 0.15R with a reasonable stop_pct",
+            "false": "rr is below 2.5 or est_cost_r is >= 0.15R (costs eat too much of 1R)",
+        },
+    },
+    "evidence_strong": {
+        "type": "noul",
+        "instructions": (
+            "Is this setup backed by solid detector evidence rather than thin context "
+            "(not weak_strategy, high score with meaningful score_parts and reasons)?"
+        ),
+        "criteria": {
+            "true": "weak_strategy is false, score is solid, and score_parts/reasons show real setup triggers",
+            "false": "weak_strategy is true, learning_action is BENCH/PENALTY, or evidence is thin/context-only",
+        },
+    },
+    "flow_supportive": {
+        "type": "noul",
+        "instructions": (
+            "Is whale/on-chain and recent candle flow supportive or neutral rather than actively opposing "
+            "(whale_stance is not AGAINST and recent price/volume action does not contradict direction)?"
+        ),
+        "criteria": {
+            "true": "whale_stance is WITH or NEUTRAL/NO_DATA and recent candle movement does not strongly oppose the trade direction",
+            "false": "whale_stance is AGAINST or recent price/volume strongly contradicts the trade direction",
+        },
+    },
+    "worth_taking": {
+        "type": "noul",
+        "instructions": (
+            "Weighing regime alignment, cost/RR geometry, detector evidence, and flow together, "
+            "is this setup strong enough to be considered LAYAK (worth taking)?"
+        ),
+        "criteria": {
+            "true": "Most checks are clean with no major red flag (regime aligned, reasonable cost, solid evidence, non-opposing flow)",
+            "false": "Setup has clear red flags (against regime, weak strategy, high cost, opposing whales, or thin evidence)",
+        },
+    },
+    "signal_verdict": {
+        "type": "choice",
+        "instructions": (
+            "Based strictly on the signal brief provided, classify this setup into "
+            "LAYAK (attractive), RAGU (borderline/mixed), or SKIP (clear red flags)."
+        ),
+        "criteria": {
+            "LAYAK": "Clean setup aligned with regime, healthy RR and low cost drag, strong evidence, and no opposing flow",
+            "RAGU": "Mixed picture — some strengths but also notable friction, thin confirmation, or borderline metrics",
+            "SKIP": "Clear red flags such as fighting regime, weak/penalised strategy, high cost drag, or opposing whale flow",
+        },
+    },
+}
+
+SIGNAL_CHECK_LABELS: tuple[tuple[str, str], ...] = (
+    ("trend_aligned", "tren"),
+    ("cost_and_rr_clean", "cost"),
+    ("evidence_strong", "bukti"),
+    ("flow_supportive", "flow"),
+)
+
+_VALID_VERDICTS = ("LAYAK", "RAGU", "SKIP")
+
+
+def _compact_recent_bars(candles: Sequence[Any], n: int = 5) -> dict[str, Any]:
+    """Summarise the last ``n`` closed candles into ~30 tokens for Jev."""
+    if not candles:
+        return {}
+    window = list(candles[-n:])
+    first_open = float(getattr(window[0], "open", 0.0) or 0.0)
+    last_close = float(getattr(window[-1], "close", 0.0) or 0.0)
+    hi = max(float(getattr(c, "high", 0.0) or 0.0) for c in window)
+    lo = min(float(getattr(c, "low", 0.0) or 0.0) for c in window)
+    out: dict[str, Any] = {"bars": len(window)}
+    if first_open > 0:
+        out["change_pct"] = round((last_close - first_open) / first_open * 100.0, 2)
+    if lo > 0:
+        out["range_pct"] = round((hi - lo) / lo * 100.0, 2)
+    vols = [float(getattr(c, "volume", 0.0) or 0.0) for c in candles[-20:]]
+    non_zero = [v for v in vols if v > 0]
+    if non_zero and vols[-1] > 0:
+        avg_vol = sum(non_zero) / len(non_zero)
+        if avg_vol > 0:
+            out["last_vol_vs_avg"] = round(vols[-1] / avg_vol, 2)
+    return out
+
+
+def build_signal_state(
+    candidate: Any,
+    context: Any = None,
+    candles: Sequence[Any] = (),
+    *,
+    round_trip_bps: float = 20.0,
+    taker_fee_bps: float = 5.0,
+) -> dict[str, Any]:
+    """Build a compact, signal-time-only JSON state for Jev (~250-350 tokens)."""
+    entry = float(getattr(candidate, "entry_price", 0.0) or 0.0)
+    sl = float(getattr(candidate, "sl", 0.0) or 0.0)
+    tp = float(getattr(candidate, "tp", 0.0) or 0.0)
+    direction = str(getattr(candidate, "direction", "") or "").upper()
+    risk = abs(entry - sl)
+    stop_pct = (risk / entry * 100.0) if entry > 0 else 0.0
+    rr = (abs(tp - entry) / risk) if risk > 0 else 0.0
+
+    spread_bps = getattr(candidate, "spread_bps", None)
+    effective_rt_bps = (
+        (2.0 * taker_fee_bps + float(spread_bps))
+        if isinstance(spread_bps, (int, float))
+        else float(round_trip_bps)
+    )
+    est_cost_r = (effective_rt_bps / (stop_pct * 100.0)) if stop_pct > 0 else 0.0
+
+    whale_stance = "NO_DATA"
+    whale_net_wallets = 0
+    onchain_bias = "NO_DATA"
+    coinbase_premium_pct = None
+    if context is not None:
+        if hasattr(context, "whale_stance") and direction:
+            whale_stance = context.whale_stance(direction) or "NO_DATA"
+        whale_net_wallets = int(getattr(context, "whale_wallet_count", 0) or 0)
+        onchain_bias = getattr(context, "onchain_bias", None) or "NO_DATA"
+        coinbase_premium_pct = getattr(context, "coinbase_premium_pct", None)
+
+    state: dict[str, Any] = {
+        "symbol": str(getattr(candidate, "symbol", "") or ""),
+        "direction": direction,
+        "strategy": str(getattr(candidate, "strategy", "") or ""),
+        "signal_type": str(getattr(candidate, "signal_type", "") or ""),
+        "timeframe": str(getattr(candidate, "timeframe", "") or "15m"),
+        "entry_mode": str(getattr(candidate, "entry_mode", "") or ""),
+        "geometry": {
+            "entry": round(entry, 6),
+            "sl": round(sl, 6),
+            "tp": round(tp, 6),
+            "stop_pct": round(stop_pct, 3),
+            "rr": round(rr, 2),
+            "spread_bps": round(float(spread_bps), 2) if isinstance(spread_bps, (int, float)) else None,
+            "est_cost_r": round(est_cost_r, 3),
+        },
+        "evidence": {
+            "score": int(getattr(candidate, "score", 0) or 0),
+            "confluence": str(getattr(candidate, "confluence_level", "") or ""),
+            "score_parts": dict(getattr(candidate, "score_parts", None) or {}),
+            "reasons": list(getattr(candidate, "reasons", None) or [])[:3],
+        },
+        "regime_and_flags": {
+            "against_regime": bool(getattr(candidate, "against_regime", False)),
+            "weak_strategy": bool(getattr(candidate, "weak_strategy", False)),
+            "bounce_flagged": bool(getattr(candidate, "bounce_flagged", False)),
+            "learning_action": str(getattr(candidate, "learning_action", "") or "NONE"),
+        },
+        "onchain": {
+            "whale_stance": whale_stance,
+            "whale_net_wallets": whale_net_wallets,
+            "onchain_bias": onchain_bias,
+            "coinbase_premium_pct": coinbase_premium_pct,
+        },
+    }
+    recent = _compact_recent_bars(candles)
+    if recent:
+        state["recent_bars"] = recent
+    return state
+
+
+def _normalize_signal_verdict(raw_choice: Any, worth_prob: Optional[float]) -> str:
+    txt = str(raw_choice or "").strip().upper()
+    if txt in _VALID_VERDICTS:
+        return txt
+    if isinstance(worth_prob, (int, float)):
+        if worth_prob >= YES_THRESHOLD:
+            return "LAYAK"
+        if worth_prob <= NO_THRESHOLD:
+            return "SKIP"
+    return "RAGU"
+
+
+def evaluate_signal(
+    state: dict[str, Any],
+    *,
+    api_key: str,
+    model: str = DEFAULT_MODEL,
+    base_url: str = DEFAULT_BASE_URL,
+    timeout: float = 15.0,
+    session: Optional[requests.Session] = None,
+) -> dict[str, Any]:
+    """Ask TypeSafe Jev to judge one signal state (monitor-only)."""
+    raw = query_system_one(
+        state,
+        SIGNAL_QUESTIONS,
+        api_key=api_key,
+        model=model,
+        base_url=base_url,
+        timeout=timeout,
+        session=session,
+    )
+    answers = raw["answers"]
+
+    checks: dict[str, float] = {}
+    summary_parts: list[str] = []
+    for qid, short_label in SIGNAL_CHECK_LABELS:
+        ans = answers.get(qid) if isinstance(answers.get(qid), dict) else {}
+        prob = ans.get("noul")
+        if isinstance(prob, (int, float)):
+            p = max(0.0, min(1.0, float(prob)))
+            checks[qid] = round(p, 2)
+            summary_parts.append(f"{short_label}:{noul_label(p)}")
+
+    worth_raw = answers.get("worth_taking")
+    worth_val = worth_raw.get("noul") if isinstance(worth_raw, dict) else None
+    score: Optional[float] = None
+    if isinstance(worth_val, (int, float)):
+        score = round(max(0.0, min(1.0, float(worth_val))), 3)
+        checks["worth_taking"] = round(score, 2)
+
+    verdict_raw = answers.get("signal_verdict")
+    verdict_dict = verdict_raw if isinstance(verdict_raw, dict) else {}
+    verdict = _normalize_signal_verdict(verdict_dict.get("choice"), score)
+
+    conf_raw = verdict_dict.get("confidence")
+    if isinstance(conf_raw, (int, float)):
+        confidence = int(round(max(0.0, min(1.0, float(conf_raw))) * 100))
+    elif score is not None:
+        confidence = int(round((score if verdict == "LAYAK" else (1.0 - score if verdict == "SKIP" else 0.5)) * 100))
+    else:
+        confidence = 0
+
+    return {
+        "verdict": verdict,
+        "confidence": confidence,
+        "score": score,
+        "summary": " · ".join(summary_parts),
+        "checks": checks,
+        "model": str(raw.get("model") or model or DEFAULT_MODEL),
+        "usage": raw.get("usage") or {},
+    }
+
+
+class JevSignalJudge:
+    """Monitor-only per-signal judge backed by TypeSafe Jev.
+
+    Never raises out of :meth:`judge` and never blocks a signal. Any transport,
+    auth, quota, or schema error is returned as ``verdict="ERR"`` so the
+    diagnostic can report failure rates honestly without silencing signals.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        model: str = DEFAULT_MODEL,
+        base_url: str = DEFAULT_BASE_URL,
+        timeout: float = 15.0,
+        round_trip_bps: float = 20.0,
+        taker_fee_bps: float = 5.0,
+        session: Optional[requests.Session] = None,
+    ) -> None:
+        self._api_key = (api_key or "").strip()
+        self._model = (model or DEFAULT_MODEL).strip() or DEFAULT_MODEL
+        self._base_url = (base_url or DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL
+        self._timeout = float(timeout)
+        self._round_trip_bps = float(round_trip_bps)
+        self._taker_fee_bps = float(taker_fee_bps)
+        self._session = session
+
+    @property
+    def available(self) -> bool:
+        return bool(self._api_key)
+
+    def judge(
+        self,
+        candidate: Any,
+        context: Any = None,
+        candles: Sequence[Any] = (),
+    ) -> dict[str, Any]:
+        """Score a candidate in monitor mode; always returns a dict."""
+        if not self.available:
+            return {"verdict": "", "confidence": 0, "score": None, "summary": "", "checks": {}}
+        state = build_signal_state(
+            candidate,
+            context=context,
+            candles=candles,
+            round_trip_bps=self._round_trip_bps,
+            taker_fee_bps=self._taker_fee_bps,
+        )
+        try:
+            return evaluate_signal(
+                state,
+                api_key=self._api_key,
+                model=self._model,
+                base_url=self._base_url,
+                timeout=self._timeout,
+                session=self._session,
+            )
+        except Exception as exc:
+            err = str(exc).strip()[:120] or exc.__class__.__name__
+            log.warning(
+                "Jev signal judge failed for %s %s (monitor mode, signal unaffected): %s",
+                getattr(candidate, "symbol", "?"),
+                getattr(candidate, "direction", "?"),
+                err,
+            )
+            return {
+                "verdict": "ERR",
+                "confidence": 0,
+                "score": None,
+                "summary": err,
+                "checks": {},
+            }
+
