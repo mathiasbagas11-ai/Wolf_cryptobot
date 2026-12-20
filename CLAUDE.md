@@ -314,9 +314,9 @@ believed the biggest lever; measured across 6 variants, does not move),
 tighter entries for win rate, cost-model refinement, LLM in the signal path,
 and the 350-trade sample target.
 
-## Status — 2026-12-20, Jev per-signal monitor judge built (monitor-only, pre-registered); /diag 720 & /fundtest recorded
+## Status — 2026-12-20, /carrytest (Engine 1 beta-neutral carry + Jev audit) & Jev signal monitor built
 
-1247 tests (9 new Jev signal-monitor tests). Working tree clean after commit.
+1253 tests (6 new carrytest tests). Working tree clean after commit.
 
 ### Start here (handoff written 2026-10-20 for the next session)
 
@@ -773,6 +773,10 @@ intended ("outcome-defined, not tested", no `padj`, 30-bucket family).
 noise against three multi-week reads, not a reversal. `sess:` gap −1.107
 (already rejected). History 628 rows. No `TELEGRAM_TOKEN_SHARED` in a 24h
 window.
+
+**`/carrytest` built (2026-12-20, from `@ludoonchart` Engine 1 guide — offline only, live bot and v2 untouched):**
+- **`wolf/carrytest.py` (`cross-sectional-funding-carry`, `OPEN`):** tests beta-neutral cross-sectional perpetual funding carry on OKX top-20 `*-USDT-SWAP` (key-less public API, US-host safe; short top 5 funding, long bottom 5, `1/vol` beta-neutralized to BTC, 15% coin cap, `2x`-cost filter on exact daily turnover, strictly causal expanding 95th-pct crash dial). Separates funding PnL vs price PnL (`fundShare >= 50%`), runs `2x` cost (40bps), `drop top-3` coins, worst 30d/months, halves, and 500-draw coin-label permutation null (`beats >= 97.5%`), plus prints Kill Board thresholds. Calibrated 0/60 false passes on correlated nulls (`NULL_IID` 0/30, `mean_beats` 51.8%, `mean_beta` −0.00; `NULL_AR1_THIN` 0/30) and 10/10 on true carry (~3.8s for 500 draws).
+- **`/carrytest jev` (`wolf/jev.py` `evaluate_carry`):** optionally audits the rendered `CARRY-TEST` card through TypeSafe Jev (`6` `noul` checks + `ALIVE`/`DEAD`/`INCONCLUSIVE` vs Wolf ground truth). **Read due:** `/carrytest` or `/carrytest jev` after deploy.
 
 **Jev per-signal monitor judge built (2026-12-20, owner chose Opsi 1: "1 aja", monitor-only — live strategy, gates, and v2 untouched):**
 - **`JevSignalJudge` (`wolf/jev.py`, `JEV_SIGNAL_MONITOR=true`, active whenever `TYPESAFE_API_KEY` is set):** after all deterministic gates in `Screener.run_cycle()`, builds a compact signal-time-only brief (`build_signal_state`, ~250–350 tok) and asks TypeSafe Jev 5 atomic `noul` checks (`trend_aligned`, `cost_and_rr_clean`, `evidence_strong`, `flow_supportive`, `worth_taking`) + 1 `choice` (`LAYAK` / `RAGU` / `SKIP`). Never vetoes or modifies signals; API errors record `jev_verdict="ERR"` and let the signal through.
@@ -2141,6 +2145,7 @@ Entry point `python -m wolf.main` (Procfile worker). Wiring lives only in
 | `wolf/lowtftest.py` | v2's rule bar for bar on 1h / 15m (rejected) and 1d spot long-only vs the same trades on random days (`/trendtest 1h`, `/trendtest 15m`, `/trendtest 1d`) |
 | `wolf/holdtest.py` | spot daily portfolios: v2's breakout vs holding the basket while BTC > its 300-day mean, paired block-bootstrap Sharpe (`/holdtest`) |
 | `wolf/fundtest.py` | offline walk-forward hedged funding-rate farming test: Hyperliquid vs Bybit/OKX/Binance, 15d→24h gap→15d ×5, steady ≥80% vs peak, fold-coherent random baseline (`/fundtest`) |
+| `wolf/carrytest.py` | offline Engine 1 beta-neutral cross-sectional funding carry test on OKX top-20 USDT-SWAP: funding vs price PnL, 2× cost, drop top-3, worst months, coin-permutation null, Kill Board (`/carrytest`, `/carrytest jev`) |
 | `wolf/news/scorer.py` | anti-hallucination text scorer foundation (`score × relevance × novelty`, verbatim quote check, version stamp, disagreement check, calibration) — measurement-only, not on signal path |
 | `wolf/jev.py` | 🧠 TypeSafe Jev (`POST /v1/systemone`): on-demand `/diag` audit (`/jev [jam]`, `/jev ask <q>`) + monitor-only per-signal judge (`JevSignalJudge`, `JEV_SIGNAL_MONITOR=true`, stamps `LAYAK`/`RAGU`/`SKIP`, graded in `/diag` as `jev:LAYAK-SKIP`, never blocks) |
 | `wolf/openbot.py` | 🤖 referee for an outside LLM agent's calls (`/ob`, `POST /openbot/signals`): Wolf sets the entry, grades on 15m, own ledger `openbot_paper`, `/openbot` vs v2 vs old bot |
