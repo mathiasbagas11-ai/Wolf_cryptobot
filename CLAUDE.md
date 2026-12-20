@@ -314,9 +314,9 @@ believed the biggest lever; measured across 6 variants, does not move),
 tighter entries for win rate, cost-model refinement, LLM in the signal path,
 and the 350-trade sample target.
 
-## Status — 2026-12-20, /diag 720 disjoint read & /fundtest recorded; funding-rate-steady-farm REJECTED
+## Status — 2026-12-20, Jev per-signal monitor judge built (monitor-only, pre-registered); /diag 720 & /fundtest recorded
 
-1238 tests green. Working tree clean.
+1247 tests (9 new Jev signal-monitor tests). Working tree clean after commit.
 
 ### Start here (handoff written 2026-10-20 for the next session)
 
@@ -773,6 +773,11 @@ intended ("outcome-defined, not tested", no `padj`, 30-bucket family).
 noise against three multi-week reads, not a reversal. `sess:` gap −1.107
 (already rejected). History 628 rows. No `TELEGRAM_TOKEN_SHARED` in a 24h
 window.
+
+**Jev per-signal monitor judge built (2026-12-20, owner chose Opsi 1: "1 aja", monitor-only — live strategy, gates, and v2 untouched):**
+- **`JevSignalJudge` (`wolf/jev.py`, `JEV_SIGNAL_MONITOR=true`, active whenever `TYPESAFE_API_KEY` is set):** after all deterministic gates in `Screener.run_cycle()`, builds a compact signal-time-only brief (`build_signal_state`, ~250–350 tok) and asks TypeSafe Jev 5 atomic `noul` checks (`trend_aligned`, `cost_and_rr_clean`, `evidence_strong`, `flow_supportive`, `worth_taking`) + 1 `choice` (`LAYAK` / `RAGU` / `SKIP`). Never vetoes or modifies signals; API errors record `jev_verdict="ERR"` and let the signal through.
+- **Display & grading:** Telegram signal cards print `⚖️ Jev: ✅ LAYAK / ⚖️ RAGU / ⛔ SKIP (... · noul ...) — monitor` plus the compact 4-check summary line; startup card shows `⚖️ Jev judge: MONITOR (...)`. `diagnose()` scores `by_jev_verdict` (with measured fee+spread) and `jev:LAYAK-SKIP` (`jev_edge`) inside the shared BH-FDR family (kept empty on historical windows with no Jev labels so old `n_family` is unchanged), plus `JEV_DEGRADED` flag if error rate > 30%.
+- **Pre-registered in `wolf/hypotheses.json` (`jev-signal-monitor`, `OPEN`):** read once `eff >= 30` (~150–200 Jev-scored trades split across `LAYAK` and `SKIP`); passes only if `jev:LAYAK-SKIP` `gap_r > 0`, `padj < 0.05`, and `jev:LAYAK` is net-positive after measured costs.
 
 **2026-12-20 reads recorded (`/diag 720` disjoint + `/fundtest` + first `/jev`):**
 - **`/diag 720` disjoint read (`2026-12-20 00:41 UTC`, `@ ed9bfac`, `n=568`,
@@ -2137,7 +2142,7 @@ Entry point `python -m wolf.main` (Procfile worker). Wiring lives only in
 | `wolf/holdtest.py` | spot daily portfolios: v2's breakout vs holding the basket while BTC > its 300-day mean, paired block-bootstrap Sharpe (`/holdtest`) |
 | `wolf/fundtest.py` | offline walk-forward hedged funding-rate farming test: Hyperliquid vs Bybit/OKX/Binance, 15d→24h gap→15d ×5, steady ≥80% vs peak, fold-coherent random baseline (`/fundtest`) |
 | `wolf/news/scorer.py` | anti-hallucination text scorer foundation (`score × relevance × novelty`, verbatim quote check, version stamp, disagreement check, calibration) — measurement-only, not on signal path |
-| `wolf/jev.py` | 🧠 on-demand TypeSafe Jev (`POST /v1/systemone`) evaluator over `/diag`: 8 atomic `noul` + 1 `choice` graded vs Wolf's deterministic ground truth (`/jev [jam]`, `/jev ask <q>`) |
+| `wolf/jev.py` | 🧠 TypeSafe Jev (`POST /v1/systemone`): on-demand `/diag` audit (`/jev [jam]`, `/jev ask <q>`) + monitor-only per-signal judge (`JevSignalJudge`, `JEV_SIGNAL_MONITOR=true`, stamps `LAYAK`/`RAGU`/`SKIP`, graded in `/diag` as `jev:LAYAK-SKIP`, never blocks) |
 | `wolf/openbot.py` | 🤖 referee for an outside LLM agent's calls (`/ob`, `POST /openbot/signals`): Wolf sets the entry, grades on 15m, own ledger `openbot_paper`, `/openbot` vs v2 vs old bot |
 | `wolf/v2.py` | 🧪 v2: trendtest candidate A run forward on paper (own ledger `v2_paper`, High-Conviction topic, `/v2`, 300-trade kill rule) |
 | `wolf/addtest.py` | paired offline test of averaging down (one lot at 0.5R adverse, closed alone at the half-gap target) on `/trendtest` A's entries (`/addtest`) |

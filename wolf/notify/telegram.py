@@ -313,6 +313,10 @@ class TelegramNotifier:
             f"📬 Into this channel: {esc(str(info['unrouted']))}\n"
             if info.get("unrouted") else ""
         )
+        jev_line = (
+            f"⚖️ Jev judge: {esc(str(info['jev_mode']))}\n"
+            if info.get("jev_mode") else ""
+        )
         text = (
             f"🐺 <b>Wolf Crypto Tracker — ONLINE</b>\n{DIVIDER}\n"
             f"📡 Sources: {esc(sources)}\n"
@@ -321,6 +325,7 @@ class TelegramNotifier:
             f"⏱ Scan every {info.get('scan_min', '?')}m · Track every {info.get('track_min', '?')}m\n"
             f"🛡 Risk gates: {info.get('risk_gates', '—')}\n"
             f"🧠 AI debate: {esc(str(info.get('ai_mode', 'OFF')))}\n"
+            f"{jev_line}"
             f"💾 State: {esc(str(info.get('state', '—')))}\n"
             f"{unrouted}"
             f"{self._stamp()}"
@@ -425,6 +430,29 @@ class TelegramNotifier:
         rationale = f" — {esc(s.ai_rationale)}" if s.ai_rationale else ""
         return f"🧠 AI: {label}{rationale}\n"
 
+    def _jev_block(self, s: Signal) -> str:
+        """Return a formatted TypeSafe Jev monitor verdict line, or empty string."""
+        verdict = (getattr(s, "jev_verdict", "") or "").strip().upper()
+        if not verdict:
+            return ""
+        summary = (getattr(s, "jev_summary", "") or "").strip()
+        if verdict == "ERR":
+            detail = f" ({esc(summary)})" if summary else ""
+            return f"⚖️ Jev: ⚠️ gagal nilai{detail} — sinyal tetap jalan (monitor)\n"
+        icon = "✅" if verdict == "LAYAK" else ("⛔" if verdict == "SKIP" else "⚖️")
+        meta_parts: list[str] = []
+        conf = int(getattr(s, "jev_confidence", 0) or 0)
+        if conf:
+            meta_parts.append(f"{conf}%")
+        score = getattr(s, "jev_score", None)
+        if isinstance(score, (int, float)):
+            meta_parts.append(f"noul {score:.2f}")
+        meta = f" ({' · '.join(meta_parts)})" if meta_parts else ""
+        out = f"⚖️ Jev: {icon} <b>{esc(verdict)}</b>{meta} — <i>monitor</i>\n"
+        if summary:
+            out += f"   └ {esc(summary)}\n"
+        return out
+
     def _risk_block(self, s: Signal) -> str:
         """Return a formatted risk-flag line, or empty string if unflagged."""
         flags = []
@@ -490,6 +518,7 @@ class TelegramNotifier:
             f"{self._plan_block(s)}"
             f"{self._risk_block(s)}"
             f"{self._ai_block(s)}"
+            f"{self._jev_block(s)}"
             f"{reasons}\n{self._stamp()}"
         )
 

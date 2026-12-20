@@ -167,6 +167,11 @@ def main() -> None:
         # client abstains on every signal while the card still reads MONITOR.
         # That is how a run of 29/29 ABSTAIN went unnoticed.
         "ai_mode": _ai_mode_label(ai),
+        "jev_mode": (
+            f"MONITOR ({settings.typesafe_model})"
+            if settings.jev_signal_monitor and (settings.typesafe_api_key or "").strip()
+            else ("ON-DEMAND (/jev only)" if (settings.typesafe_api_key or "").strip() else "OFF")
+        ),
         "risk_gates": _risk_gates_label(settings),
         "state": _state_label(application),
         # What has no topic of its own and therefore lands here. A recurring

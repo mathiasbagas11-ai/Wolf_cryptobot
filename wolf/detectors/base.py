@@ -60,6 +60,13 @@ class SignalCandidate:
     ai_confidence: int = 0
     ai_rationale: str = ""
     ai_vetoed: bool = False
+    # Populated by Screener after TypeSafe Jev judges the setup (monitor mode,
+    # never blocks): LAYAK | RAGU | SKIP | ERR | "".
+    jev_verdict: str = ""
+    jev_confidence: int = 0
+    jev_score: Optional[float] = None
+    jev_summary: str = ""
+    jev_checks: dict = field(default_factory=dict)
     # Risk gates (monitor mode): set when the signal trades against the market
     # regime or comes from an underperforming strategy. Kept for win-rate study.
     against_regime: bool = False

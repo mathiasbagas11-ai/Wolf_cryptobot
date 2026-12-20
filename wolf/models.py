@@ -253,6 +253,15 @@ class Signal:
     ai_rationale: str = ""
     ai_vetoed: bool = False
 
+    # TypeSafe Jev per-signal judge fields (monitor mode, never blocks).
+    # jev_verdict: LAYAK | RAGU | SKIP | ERR | "" ("" = off / not run).
+    # Stored at signal time so /diag can score jev:LAYAK-SKIP out-of-sample.
+    jev_verdict: str = ""
+    jev_confidence: int = 0
+    jev_score: Optional[float] = None
+    jev_summary: str = ""
+    jev_checks: dict = field(default_factory=dict)
+
     # Risk-gate flags (monitor mode). against_regime: the entry fought the broad
     # market trend; weak_strategy: emitted by an underperforming strategy. Both
     # are recorded but don't block, so we can later compare their win-rates.
