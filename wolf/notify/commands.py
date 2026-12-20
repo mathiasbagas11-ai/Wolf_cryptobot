@@ -49,6 +49,7 @@ _HELP = (
     "<code>/trendtest 1d</code> — aturan v2 di 1D, spot, long only saat BTC naik (~1 min)\n"
     "<code>/holdtest</code> — spot: breakout v2 vs cuma pegang koin selama BTC di atas rata-rata 300 hari (~2 min)\n"
     "<code>/fundtest</code> — tes walk-forward funding-rate farming Hyperliquid vs CEX (~1–2 min, offline)\n"
+    "<code>/carrytest [jev]</code> — tes Engine 1 beta-neutral funding carry di top 20 OKX perp (+ 4 tes siksa; tambah <code>jev</code> biar divonis Jev)\n"
     "<code>/jev [jam]</code> — 🧠 minta Jev (TypeSafe) audit kartu /diag vs kode Wolf (default 720j); "
     "<code>/jev ask &lt;pertanyaan&gt;</code> — tanya 1 pertanyaan Ya/Tidak ke Jev\n"
     "<code>/montecarlo</code> — how deep the losing run could get, net of costs "
@@ -126,6 +127,8 @@ class CommandRouter:
             return self._holdtest()
         if cmd == "fundtest":
             return self._fundtest()
+        if cmd == "carrytest":
+            return self._carrytest(arg)
         if cmd in ("mae", "mfe", "excursion"):
             return self._excursion(arg)
         if cmd == "beta":
@@ -747,6 +750,45 @@ class CommandRouter:
             log.exception("Funding backtest failed")
             return "⚠️ Backtest failed — see logs."
         return f"<pre>{esc(fundtest.render(report))}</pre>"
+
+    def _carrytest(self, arg: str = "") -> str:
+        """Offline Engine 1 beta-neutral carry backtest (+ optional Jev audit)."""
+        from wolf import carrytest
+
+        sub = (arg or "").strip().lower()
+        if sub not in ("", "jev"):
+            return "⚠️ Pakai: <code>/carrytest</code> atau <code>/carrytest jev</code>"
+
+        try:
+            report = carrytest.backtest()
+        except Exception:
+            log.exception("Carry backtest failed")
+            return "⚠️ Carry backtest failed — see logs."
+
+        card = carrytest.render(report)
+        if sub != "jev" or report.get("error"):
+            return f"<pre>{esc(card)}</pre>"
+
+        from wolf.jev import JevError, evaluate_carry, render_carry_eval
+
+        settings = getattr(self._app, "settings", None)
+        api_key = getattr(settings, "typesafe_api_key", "")
+        if not (api_key or "").strip():
+            return (
+                f"<pre>{esc(card)}</pre>\n"
+                "⚠️ <code>TYPESAFE_API_KEY</code> belum diset untuk audit Jev."
+            )
+        model = getattr(settings, "typesafe_model", "jev-latest")
+        base_url = getattr(settings, "typesafe_base_url", "https://api.typesafe.ai")
+        try:
+            jrep = evaluate_carry(report, card, api_key=api_key, model=model, base_url=base_url)
+            audit = render_carry_eval(jrep)
+        except JevError as exc:
+            return f"<pre>{esc(card)}</pre>\n⚠️ Jev gagal audit: {esc(str(exc))}"
+        except Exception:
+            log.exception("Jev carry audit failed")
+            return f"<pre>{esc(card)}</pre>\n⚠️ Jev gagal audit — see logs."
+        return f"<pre>{esc(card)}\n\n{esc(audit)}</pre>"
 
     def _lowtftest(self, arg: str) -> str:
         """v2's rule bar for bar on 1h or 15m, offline (see wolf.lowtftest)."""

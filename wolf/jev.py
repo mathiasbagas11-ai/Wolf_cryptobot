@@ -767,3 +767,201 @@ class JevSignalJudge:
                 "checks": {},
             }
 
+
+# ── Carry-test evaluator (/carrytest jev) ───────────────────────────────
+# Audits the rendered CARRY-TEST card against the Engine 1 PROVE/BREAK rules
+# and compares Jev's ALIVE/DEAD/INCONCLUSIVE call against Wolf's deterministic
+# ground truth.
+
+CARRY_QUESTIONS: dict[str, dict[str, Any]] = {
+    "net_positive": {
+        "type": "noul",
+        "instructions": "Does the CARRY-TEST card report a strictly positive net return after fees (net > 0%)?",
+        "criteria": {
+            "true": "Headline net return is strictly greater than 0%",
+            "false": "Headline net return is 0% or negative",
+        },
+    },
+    "funding_drives_profit": {
+        "type": "noul",
+        "instructions": "Does the PROVE line show positive funding PnL with fundShare >= 50% of gross profit?",
+        "criteria": {
+            "true": "Funding PnL is positive and fundShare is at least 50%",
+            "false": "Funding PnL is <= 0 or fundShare is below 50% (price-driven)",
+        },
+    },
+    "survives_2x_cost": {
+        "type": "noul",
+        "instructions": "Does the BREAK line show the strategy stays net-positive when costs double (40bps)?",
+        "criteria": {
+            "true": "The 2x cost return is strictly greater than 0%",
+            "false": "The 2x cost return is 0% or negative",
+        },
+    },
+    "survives_drop_top3": {
+        "type": "noul",
+        "instructions": "Does the BREAK line show the strategy stays net-positive after removing the top 3 coins?",
+        "criteria": {
+            "true": "The drop top3 return is strictly greater than 0%",
+            "false": "The drop top3 return is 0% or negative",
+        },
+    },
+    "both_halves_positive": {
+        "type": "noul",
+        "instructions": "Does the halves line show BOTH H1 and H2 strictly positive?",
+        "criteria": {
+            "true": "Both H1 > 0% and H2 > 0%",
+            "false": "Either H1 <= 0% or H2 <= 0%",
+        },
+    },
+    "beats_random_null": {
+        "type": "noul",
+        "instructions": "Does the null line show beats >= 97.5% against the random-book permutation baseline?",
+        "criteria": {
+            "true": "beats percentage is at least 97.5%",
+            "false": "beats percentage is strictly below 97.5%",
+        },
+    },
+    "carry_verdict": {
+        "type": "choice",
+        "instructions": (
+            "Based strictly on the CARRY-TEST card, should Engine 1 (beta-neutral funding carry) "
+            "be classified as ALIVE (passes all PROVE/BREAK/null bars for paper testing), "
+            "DEAD (failed one or more bars), or INCONCLUSIVE (insufficient sample)?"
+        ),
+        "criteria": {
+            "ALIVE": "Passes net>0, funding>=50% share, 2x cost>0, drop top3>0, both halves>0, and beats>=97.5%",
+            "DEAD": "Has enough sample but fails one or more PROVE, BREAK, halves, or null bars",
+            "INCONCLUSIVE": "Card reports INCONCLUSIVE due to too few coins or active days",
+        },
+    },
+}
+
+CARRY_CHECK_LABELS: tuple[tuple[str, str], ...] = (
+    ("net_positive", "net > 0"),
+    ("funding_drives_profit", "fund >=50%"),
+    ("survives_2x_cost", "2x cost>0"),
+    ("survives_drop_top3", "drop3 > 0"),
+    ("both_halves_positive", "H1&H2 > 0"),
+    ("beats_random_null", "beats>=97.5"),
+)
+
+
+def carry_ground_truth(report: dict[str, Any]) -> dict[str, bool | str]:
+    """Compute Wolf's deterministic ground truth from a ``carrytest.evaluate()`` dict."""
+    m = report.get("main") or {}
+    s2 = report.get("stress_2x") or {}
+    d3 = report.get("drop_top3") or {}
+    base = report.get("baseline") or {}
+    return {
+        "net_positive": float(m.get("total_net_pct", 0.0) or 0.0) > 0.0,
+        "funding_drives_profit": (
+            float(m.get("funding_pnl_pct", 0.0) or 0.0) > 0.0
+            and float(m.get("funding_share", 0.0) or 0.0) >= 0.50
+        ),
+        "survives_2x_cost": float(s2.get("total_net_pct", 0.0) or 0.0) > 0.0,
+        "survives_drop_top3": float(d3.get("total_net_pct", 0.0) or 0.0) > 0.0,
+        "both_halves_positive": (
+            float(m.get("first_half_pct", 0.0) or 0.0) > 0.0
+            and float(m.get("second_half_pct", 0.0) or 0.0) > 0.0
+        ),
+        "beats_random_null": float(base.get("beats_pct", 0.0) or 0.0) >= float(report.get("pass_line", 97.5) or 97.5),
+        "carry_verdict": str(report.get("verdict") or "DEAD"),
+    }
+
+
+def evaluate_carry(
+    report: dict[str, Any],
+    card_text: str,
+    *,
+    api_key: str,
+    model: str = DEFAULT_MODEL,
+    base_url: str = DEFAULT_BASE_URL,
+    timeout: float = 15.0,
+    session: Optional[requests.Session] = None,
+) -> dict[str, Any]:
+    """Run all 7 carry primitives over ``card_text`` and compare vs Wolf."""
+    raw = query_system_one(
+        card_text,
+        CARRY_QUESTIONS,
+        api_key=api_key,
+        model=model,
+        base_url=base_url,
+        timeout=timeout,
+        session=session,
+    )
+    answers = raw["answers"]
+    truth = carry_ground_truth(report)
+
+    checks: list[dict[str, Any]] = []
+    agreed = disagreed = uncertain = 0
+    for qid, label_name in CARRY_CHECK_LABELS:
+        ans = answers.get(qid) if isinstance(answers.get(qid), dict) else {}
+        prob = ans.get("noul")
+        expected = bool(truth[qid])
+        if isinstance(prob, (int, float)):
+            p = max(0.0, min(1.0, float(prob)))
+            lbl = noul_label(p)
+            if lbl == "RAGU":
+                match: Optional[bool] = None
+                uncertain += 1
+            elif (lbl == "YA") is expected:
+                match = True
+                agreed += 1
+            else:
+                match = False
+                disagreed += 1
+        else:
+            p = None
+            lbl = "ERR"
+            match = None
+            uncertain += 1
+        checks.append({
+            "id": qid,
+            "label": label_name,
+            "noul": p,
+            "jev": lbl,
+            "wolf": "YA" if expected else "TIDAK",
+            "match": match,
+        })
+
+    v_raw = answers.get("carry_verdict")
+    v_dict = v_raw if isinstance(v_raw, dict) else {}
+    choice = {
+        "jev": str(v_dict.get("choice") or "unknown").upper(),
+        "confidence": v_dict.get("confidence"),
+        "wolf": str(truth["carry_verdict"]),
+    }
+    return {
+        "model": str(raw.get("model") or model or DEFAULT_MODEL),
+        "usage": raw.get("usage") or {},
+        "checks": checks,
+        "choice": choice,
+        "agreed": agreed,
+        "disagreed": disagreed,
+        "uncertain": uncertain,
+    }
+
+
+def render_carry_eval(report: dict[str, Any]) -> str:
+    """Render a compact monospaced Jev vs Wolf audit card for ``/carrytest jev``."""
+    usage = report.get("usage") or {}
+    in_tok = usage.get("input_tokens")
+    tok_part = f" | in={in_tok} tok" if in_tok is not None else ""
+    total = report["agreed"] + report["disagreed"] + report["uncertain"]
+    lines = [
+        f"JEV CARRY AUDIT | model={report['model']}{tok_part}",
+        f"hasil    {report['agreed']}/{total} cocok · {report['disagreed']} beda · {report['uncertain']} ragu",
+        "cek          jev           wolf   status",
+    ]
+    for c in report["checks"]:
+        p_txt = f"{c['noul']:.2f} {c['jev']:<5}" if isinstance(c["noul"], float) else f"{c['jev']:<10}"
+        status = "OK" if c["match"] is True else ("BEDA" if c["match"] is False else "?")
+        lines.append(f"{c['label']:<12} {p_txt:<13} {c['wolf']:<6} {status}")
+    ch = report["choice"]
+    conf = ch.get("confidence")
+    conf_txt = f" (conf {conf:.2f})" if isinstance(conf, (int, float)) else ""
+    lines.append(f"verdict  Jev: {ch['jev']}{conf_txt} | Wolf: {ch['wolf']}")
+    return "\n".join(lines)
+
+
