@@ -124,6 +124,7 @@ random-timing baseline, after costs.
 | Re-cutting take-profit ladders (6 variants) | no change in expectancy |
 | Tighter cost gate (only wide stops) | net unchanged |
 | Session, whale-flow, liquidity and "combo" filters on the old detectors | patterns, none separated from chance |
+| Hedged Hyperliquid-vs-OKX funding-rate farming (steady >=80% paid or peak spread, 15d walk-forward) | steady -0.06%/15d (WR 33%), peak failed first half (-0.02% / +0.81%, WR 40%, funding cashflow only — ignores basis/wick risk) |
 
 Still open in Wolf: whether TK cross SHORT on 4h (passed one offline test, just
 over the bar) survives forward, and whether v2's 4h breakout survives its

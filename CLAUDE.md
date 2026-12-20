@@ -307,14 +307,14 @@ day** on its pre-registered read (material; see Status). One added
 pre-registered ten-coin read (see Status). One added 2026-11-08:
 `sweep-session-context` — **REJECTED 2026-11-10** on its first read (gap
 −0.018R; see Status). One added 2026-11-13: `ichimoku-textbook-entries`
-(OPEN; decided 11-16 on the corrected baseline: TK-cross SHORT passes offline, TK LONG and cloud breakout rejected; a forward paper read is offered, not built). One added 2026-11-22: `trend-and-relative-momentum` — **REJECTED the same day** (A beats 95% against a 97.5% bar; B 85% and negative 2024+). One added 2026-11-22: `trend-breakout-forward-paper` (OPEN, A run forward on paper with a 300-trade kill rule). Two added 2026-11-22: `average-down-half-gap` (**REJECTED the same day**, gap +0.013R at t 1.82 against t ≥ 2; tail 50% deeper) and `v2-persistence-label` (OPEN, read at 300 v2 trades). One added 2026-11-22: `daily-zone-fade` — **REJECTED the same day** (naive coverage 55% at ±0.25 ADR vs the video's ~88%; fade 66% win, −0.078R net, beats 89%). One added 2026-11-22: `trend-pullback-sweep` — **REJECTED 2026-11-25** (gross −0.009R, net −0.314R, beats 27%; see Status). One added 2026-11-25: `v2-rule-on-lower-timeframes` — **REJECTED 2026-11-25** (1h net −0.028, beats 92%; 15m net −0.269, beats 64%; no v3). One added 2026-11-25: `v2-rule-daily-spot-long` — **REJECTED 2026-11-25** (net +0.354R but random-day longs earn +0.194R; beats 90% against 98.33%). One added 2026-11-25: `breakout-vs-regime-hold` — **REJECTED 2026-12-13** (Sharpe +0.95 vs +1.02, beats in 39.1% of resamples, halves split; see Status). One added 2026-11-26: `openbot-llm-challenger` (OPEN, read at 100 closed trades; owner turned OpenBot off 12-18 for token cost, final trade count not yet read). One added 2026-12-19: `funding-rate-steady-farm` (OPEN, `/fundtest` read due; bar 97.5%).
+(OPEN; decided 11-16 on the corrected baseline: TK-cross SHORT passes offline, TK LONG and cloud breakout rejected; a forward paper read is offered, not built). One added 2026-11-22: `trend-and-relative-momentum` — **REJECTED the same day** (A beats 95% against a 97.5% bar; B 85% and negative 2024+). One added 2026-11-22: `trend-breakout-forward-paper` (OPEN, A run forward on paper with a 300-trade kill rule). Two added 2026-11-22: `average-down-half-gap` (**REJECTED the same day**, gap +0.013R at t 1.82 against t ≥ 2; tail 50% deeper) and `v2-persistence-label` (OPEN, read at 300 v2 trades). One added 2026-11-22: `daily-zone-fade` — **REJECTED the same day** (naive coverage 55% at ±0.25 ADR vs the video's ~88%; fade 66% win, −0.078R net, beats 89%). One added 2026-11-22: `trend-pullback-sweep` — **REJECTED 2026-11-25** (gross −0.009R, net −0.314R, beats 27%; see Status). One added 2026-11-25: `v2-rule-on-lower-timeframes` — **REJECTED 2026-11-25** (1h net −0.028, beats 92%; 15m net −0.269, beats 64%; no v3). One added 2026-11-25: `v2-rule-daily-spot-long` — **REJECTED 2026-11-25** (net +0.354R but random-day longs earn +0.194R; beats 90% against 98.33%). One added 2026-11-25: `breakout-vs-regime-hold` — **REJECTED 2026-12-13** (Sharpe +0.95 vs +1.02, beats in 39.1% of resamples, halves split; see Status). One added 2026-11-26: `openbot-llm-challenger` (OPEN, read at 100 closed trades; owner turned OpenBot off 12-18 for token cost, final trade count not yet read). One added 2026-12-19: `funding-rate-steady-farm` — **REJECTED 2026-12-20** (S steady -0.06%/15d, beats 79.6%; P peak +0.48%/15d, beats 100%, failed first half -0.02% and funding-only caveat; see Status).
 
 Large rejections worth knowing without opening it: exit-geometry re-cut (was
 believed the biggest lever; measured across 6 variants, does not move),
 tighter entries for win rate, cost-model refinement, LLM in the signal path,
 and the 350-trade sample target.
 
-## Status — 2026-12-19, `/fundtest`, fee-inclusive 3x trade plan & anti-hallucination text scorer built; `/fundtest` & `/diag 720` due
+## Status — 2026-12-20, /diag 720 disjoint read & /fundtest recorded; funding-rate-steady-farm REJECTED
 
 1238 tests green. Working tree clean.
 
@@ -774,6 +774,35 @@ noise against three multi-week reads, not a reversal. `sess:` gap −1.107
 (already rejected). History 628 rows. No `TELEGRAM_TOKEN_SHARED` in a 24h
 window.
 
+**2026-12-20 reads recorded (`/diag 720` disjoint + `/fundtest` + first `/jev`):**
+- **`/diag 720` disjoint read (`2026-12-20 00:41 UTC`, `@ ed9bfac`, `n=568`,
+  `eff=104`, `mean_open=5.45` — largest effective sample yet):** overall
+  `+0.060` gross / `−0.026` assumed net (`measured 0.066R` → `−0.006`), all 36
+  buckets `padj = 1.000`. Note `/beta` (12-13) showed `+0.078R` BTC tailwind
+  over the same month. `COMBO-OTHER` `+0.064R` (`se 0.275`, `t +0.23`,
+  `padj 1.000`, `COMBO net +0.057`) stays `INCONCLUSIVE` by the strict
+  `gap <= 0` kill line, but the gap halved from 11-20 (`+0.123 → +0.064R`) and
+  two of three ingredients flipped sign: `whale:WITH` (`−0.004`) finished below
+  `AGAINST` (`+0.154`), and `liq:` broke its 3-window monotone shape (`WIDE
+  +0.095 > TIGHT +0.079 > MID +0.024`); only `evidence:PRIMARY` (`+0.103` vs
+  `THIN −0.042`) stayed positive. `flags: AI_DEGRADED` (`108/568 = 19%`
+  `HTTP 402: Insufficient Balance` on DeepSeek) — owner advised **not** to top
+  up DeepSeek because monitor-only AI debate has never shown edge and `v2`
+  does not use it. Real-money advice stays **PAUSED**.
+- **`/fundtest` pre-registered read (`2026-12-20`, `@ ed9bfac`) → `REJECTED`
+  (`funding-rate-steady-farm`):** `17/25` coins fetched (`blocked:
+  binance,bybit`, `429: hyperliquid` → OKX only as hedge venue). `S steady`:
+  `−0.06%/15d` (APR `−1%`), `n=15`, `folds=4/5`, `WR 33%`, halves `−0.02% /
+  −0.09%`, `beats 79.6%` (bar `≥97.5%`), stress 40bps `−0.22%/15d`. `P peak`:
+  `+0.48%/15d` (APR `+12%`), `n=20`, `folds=5/5`, `WR 40%`, `beats 100.0%`,
+  stress 40bps `+0.28%/15d`, **REJECTED** on first half (`−0.02% / +0.81%`)
+  plus funding-only caveat (no basis drift, sharp-wick liquidation, or margin
+  rebalancing modelled) and PEAK's 6.7% AR(1) calibration false-pass rate.
+  `S − P = −0.49%/15d` across 4 common active folds (opposite of guide claim).
+- **First live `/jev` run (`2026-12-19`, `jev-1.14.0`, `4935 tok`):** `7/8`
+  match, `0` wrong, `1` unsure (`flag warn 0.55`, explained by the
+  `AI_DEGRADED` 402 flag), `action: pause (conf 1.00)` agrees with Wolf.
+
 **Built from `@kocer_eth` + `@savipww` guides (2026-12-19, measurement & risk
 math only — live strategy and v2 untouched):**
 - **`/fundtest` (`wolf/fundtest.py`, registry `funding-rate-steady-farm`,
@@ -816,7 +845,9 @@ math only — live strategy and v2 untouched):**
   Telegram referral prompt. Telegram signal muting was deferred by the owner
   ("telegram belakangan"). OpenBot was turned off by the owner on 12-18 for
   token cost (final `/openbot` count not yet read).
-- **Due next:** `/fundtest` after merge/deploy, and `/diag 720` ~2026-12-20.
+- **Due next:** both 2026-12-20 reads (`/fundtest` and `/diag 720`) are done;
+  open checks are `/v2` (toward 300 closed trades) and an optional final
+  `/openbot` tally to close `openbot-llm-challenger`.
 
 **`/holdtest` read (2026-12-13, pre-registered) → REJECTED (no difference
 shown).** Spot daily, 2019-07-25 → 2026-12-12 (2,697 days, 10bps a side, no
