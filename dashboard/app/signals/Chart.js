@@ -26,20 +26,36 @@ export default function Chart({ symbol, timeframe, entry, sl, tps, isLong, creat
     if (!el) return;
     const chart = createChart(el, {
       autoSize: true,
-      layout: { background: { color: "#171b21" }, textColor: "#8b939e" },
-      grid: { vertLines: { color: "#20252d" }, horzLines: { color: "#20252d" } },
-      timeScale: { timeVisible: true, secondsVisible: false },
+      layout: {
+        background: { color: "#0d1117" },
+        textColor: "#7c8798",
+        fontSize: 11,
+        fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+      },
+      grid: {
+        vertLines: { color: "#181f2a" },
+        horzLines: { color: "#181f2a" },
+      },
+      crosshair: {
+        vertLine: { color: "rgba(255, 255, 255, 0.18)", labelBackgroundColor: "#1c2330" },
+        horzLine: { color: "rgba(255, 255, 255, 0.18)", labelBackgroundColor: "#1c2330" },
+      },
+      rightPriceScale: { borderColor: "rgba(255, 255, 255, 0.08)" },
+      timeScale: { borderColor: "rgba(255, 255, 255, 0.08)", timeVisible: true, secondsVisible: false },
       localization: { locale: "id-ID" },
     });
     const series = chart.addSeries(CandlestickSeries, {
-      upColor: "#26a269", downColor: "#e5484d", borderVisible: false,
-      wickUpColor: "#26a269", wickDownColor: "#e5484d",
+      upColor: "#2dd496",
+      downColor: "#f25c6e",
+      borderVisible: false,
+      wickUpColor: "#2dd496",
+      wickDownColor: "#f25c6e",
     });
     const line = (price, color, title, style = LineStyle.Solid) =>
       price && series.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title });
-    line(entry, "#4c8dff", "Entry");
-    line(sl, "#e5484d", "SL", LineStyle.Dashed);
-    (tps || []).forEach((p, i) => line(p, "#26a269", `TP${i + 1}`, LineStyle.Dotted));
+    line(entry, "#58a6ff", "Entry");
+    line(sl, "#f25c6e", "SL", LineStyle.Dashed);
+    (tps || []).forEach((p, i) => line(p, "#2dd496", `TP${i + 1}`, LineStyle.Dotted));
 
     const interval = INTERVALS.has(timeframe) ? timeframe : "15m";
     let cancelled = false;
@@ -60,10 +76,10 @@ export default function Chart({ symbol, timeframe, entry, sl, tps, isLong, creat
         const shape = isLong ? "arrowUp" : "arrowDown";
         const position = isLong ? "belowBar" : "aboveBar";
         if (signalBar !== null && signalBar >= first) {
-          marks.push({ time: signalBar, position, color: "#e8b339", shape, text: separate ? "Sinyal" : "Sinyal + entry" });
+          marks.push({ time: signalBar, position, color: "#e6ad3c", shape, text: separate ? "Sinyal" : "Sinyal + entry" });
         }
         if (fillBar !== null && separate && fillBar >= first) {
-          marks.push({ time: fillBar, position, color: "#4c8dff", shape, text: "Entry" });
+          marks.push({ time: fillBar, position, color: "#58a6ff", shape, text: "Entry" });
         }
         createSeriesMarkers(series, marks);
         chart.timeScale().fitContent();
@@ -77,7 +93,7 @@ export default function Chart({ symbol, timeframe, entry, sl, tps, isLong, creat
 
   return (
     <>
-      {error && <p className="sub">{error}</p>}
+      {error && <p className="sub" style={{ padding: "8px 12px 0", margin: 0 }}>{error}</p>}
       <div ref={box} className="chart" />
     </>
   );

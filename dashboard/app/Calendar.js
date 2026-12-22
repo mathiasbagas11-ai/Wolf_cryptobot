@@ -1,20 +1,30 @@
 // Profit calendar: one grid per month, Monday first, each day's net R and
-// trade count, with the week's total in the last column — the layout journal
-// tools use, fed by days already bucketed in the owner's timezone.
+// trade count, with the week's total in the last column — fed by days already
+// bucketed in the owner's timezone.
 
 const DOW = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
-const MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
-  "Agustus", "September", "Oktober", "November", "Desember"];
+const MONTHS = [
+  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+  "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+];
 
-function shade(r) {
-  if (r === undefined) return undefined;
-  const a = Math.min(0.55, 0.12 + Math.abs(r) / 12);
-  return r >= 0 ? `rgba(34,197,139,${a})` : `rgba(240,86,106,${a})`;
+function dayStyle(r, n) {
+  if (!n || r === undefined) return undefined;
+  const a = Math.min(0.38, 0.1 + Math.abs(r) / 14);
+  return r >= 0
+    ? {
+        background: `rgba(45, 212, 150, ${a.toFixed(3)})`,
+        borderColor: "rgba(45, 212, 150, 0.28)",
+      }
+    : {
+        background: `rgba(242, 92, 110, ${a.toFixed(3)})`,
+        borderColor: "rgba(242, 92, 110, 0.28)",
+      };
 }
 
 function monthGrid(year, month, byDate) {
   const first = new Date(Date.UTC(year, month, 1));
-  const lead = (first.getUTCDay() + 6) % 7;            // Monday = 0
+  const lead = (first.getUTCDay() + 6) % 7; // Monday = 0
   const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   const cells = [];
   for (let i = 0; i < lead; i++) cells.push(null);
@@ -31,40 +41,67 @@ function monthGrid(year, month, byDate) {
 export default function Calendar({ days }) {
   const byDate = Object.fromEntries(days.map((d) => [d.date, d]));
   const months = [...new Set(days.map((d) => d.date.slice(0, 7)))];
+
   return months.map((ym) => {
     const [y, m] = ym.split("-").map(Number);
     const weeks = monthGrid(y, m - 1, byDate);
+    const monthDays = days.filter((d) => d.date.startsWith(ym) && d.n);
+    const monthR = monthDays.reduce((s, d) => s + d.net_r, 0);
+    const monthN = monthDays.reduce((s, d) => s + d.n, 0);
+    const monthTone = monthN === 0 ? "" : monthR >= 0 ? "pos" : "neg";
+
     return (
-      <div key={ym}>
-        <div className="month">{MONTHS[m - 1]} {y}</div>
+      <div className="cal-month" key={ym}>
+        <div className="cal-month-head">
+          <span>{MONTHS[m - 1]} {y}</span>
+          {monthN > 0 && (
+            <span className={`cal-month-sum mono ${monthTone}`}>
+              {monthR >= 0 ? "+" : ""}{monthR.toFixed(1)}R · {monthN} trade
+            </span>
+          )}
+        </div>
         <div className="cal">
-          {DOW.map((d) => <div key={d} className="dow">{d}</div>)}
-          <div className="dow">Total</div>
+          {DOW.map((d) => (
+            <div key={d} className="cal-dow">{d}</div>
+          ))}
+          <div className="cal-dow total">Total</div>
           {weeks.map((w, wi) => {
             const traded = w.filter((c) => c && c.n);
             const total = traded.reduce((s, c) => s + c.net_r, 0);
             const n = traded.reduce((s, c) => s + c.n, 0);
             return [
-              ...w.map((c, ci) => c ? (
-                <div key={`${wi}-${ci}`} className="day" style={{ background: shade(c.net_r) }}>
-                  <div className="d">{c.d}</div>
-                  {c.n ? (
-                    <>
-                      <div className="r">{c.net_r >= 0 ? "+" : ""}{c.net_r.toFixed(1)}R</div>
-                      <div className="n">{c.n} trade</div>
-                    </>
-                  ) : null}
-                </div>
-              ) : <div key={`${wi}-${ci}`} className="day out" />),
-              <div key={`${wi}-w`} className="wk">
+              ...w.map((c, ci) =>
+                c ? (
+                  <div
+                    key={`${wi}-${ci}`}
+                    className={`cal-day${c.n ? " active" : ""}`}
+                    style={dayStyle(c.net_r, c.n)}
+                  >
+                    <div className="cal-d mono">{c.d}</div>
+                    {c.n ? (
+                      <div>
+                        <div className={`cal-r mono ${c.net_r >= 0 ? "pos" : "neg"}`}>
+                          {c.net_r >= 0 ? "+" : ""}{c.net_r.toFixed(1)}R
+                        </div>
+                        <div className="cal-n">{c.n} trade</div>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div key={`${wi}-${ci}`} className="cal-day out" />
+                )
+              ),
+              <div key={`${wi}-w`} className="cal-wk">
                 {n ? (
                   <>
-                    <div className={total >= 0 ? "pos" : "neg"} style={{ fontWeight: 700 }}>
+                    <div className={`cal-wk-val mono ${total >= 0 ? "pos" : "neg"}`}>
                       {total >= 0 ? "+" : ""}{total.toFixed(1)}R
                     </div>
-                    <div className="muted">{n} trade</div>
+                    <div className="cal-wk-n">{n} trade</div>
                   </>
-                ) : <span className="muted">—</span>}
+                ) : (
+                  <span className="faint">—</span>
+                )}
               </div>,
             ];
           })}

@@ -44,7 +44,13 @@ export default function VelaChart({ symbol, mode = "position", rules = {}, pos =
         const data = rows.map((k) => ({
           time: k[0], open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5],
         }));
-        chart = new Vela(el, { data, timeframe: "240", theme: "dark", upColor: "#26a269", downColor: "#e5484d" });
+        chart = new Vela(el, {
+          data,
+          timeframe: "240",
+          theme: "dark",
+          upColor: "#2dd496",
+          downColor: "#f25c6e",
+        });
         await chart.ready();
         if (cancelled) return;
         chart.drawings.showToolbar(false); // a reading view, not a drawing board
@@ -62,43 +68,61 @@ export default function VelaChart({ symbol, mode = "position", rules = {}, pos =
         const tN = data[data.length - 1].time;
         // Unlabelled on purpose: four hline labels pile up on the price axis.
         // The caption under the chart names each colour.
-        const hline = (price, color, lineStyle = "solid") => price && chart.drawings.add("hline", {
-          anchors: [{ time: tN, price }],
-          style: { lineColor: color, lineWidth: 1, lineStyle },
-        });
-        hline(pos.entry, "#4c8dff");
-        hline(pos.stop, "#e5484d", "dashed");
-        if (pos.initial_stop !== pos.stop) hline(pos.initial_stop, "#8b939e", "dotted");
-        hline(pos.level, "#e8b339", "dotted");
+        const hline = (price, color, lineStyle = "solid") =>
+          price &&
+          chart.drawings.add("hline", {
+            anchors: [{ time: tN, price }],
+            style: { lineColor: color, lineWidth: 1, lineStyle },
+          });
+        hline(pos.entry, "#58a6ff");
+        hline(pos.stop, "#f25c6e", "dashed");
+        if (pos.initial_stop !== pos.stop) hline(pos.initial_stop, "#7c8798", "dotted");
+        hline(pos.level, "#e6ad3c", "dotted");
 
         const marks = [];
         const sig = bar(pos.signal_time);
         const fill = bar(pos.opened);
-        if (sig !== null && sig >= t0) marks.push({
-          id: "signal", time: sig, title: "Sinyal",
-          glyph: { shape: "diamond", color: "#e8b339", letter: "S" },
-          tooltip: `Candle tutup ${pos.direction === "LONG" ? "di atas" : "di bawah"} channel ${rules.breakout_bars || 20} candle`,
-        });
-        if (fill !== null && fill !== sig && fill >= t0) marks.push({
-          id: "entry", time: fill, title: "Entry",
-          glyph: { shape: "circle", color: "#4c8dff", letter: "E" },
-          tooltip: "Masuk di open candle berikutnya",
-        });
+        if (sig !== null && sig >= t0) {
+          marks.push({
+            id: "signal",
+            time: sig,
+            title: "Sinyal",
+            glyph: { shape: "diamond", color: "#e6ad3c", letter: "S" },
+            tooltip: `Candle tutup ${pos.direction === "LONG" ? "di atas" : "di bawah"} channel ${rules.breakout_bars || 20} candle`,
+          });
+        }
+        if (fill !== null && fill !== sig && fill >= t0) {
+          marks.push({
+            id: "entry",
+            time: fill,
+            title: "Entry",
+            glyph: { shape: "circle", color: "#58a6ff", letter: "E" },
+            tooltip: "Masuk di open candle berikutnya",
+          });
+        }
         if (marks.length) chart.marks.set(marks);
       } catch (e) {
-        if (!cancelled) setError(e.message === "Failed to fetch"
-          ? "Chart gagal dimuat — Binance tidak bisa dihubungi dari jaringan ini" : e.message);
+        if (!cancelled) {
+          setError(
+            e.message === "Failed to fetch"
+              ? "Chart gagal dimuat — Binance tidak bisa dihubungi dari jaringan ini"
+              : e.message
+          );
+        }
       }
     })();
 
-    return () => { cancelled = true; chart?.destroy(); };
+    return () => {
+      cancelled = true;
+      chart?.destroy();
+    };
   }, [symbol, mode, rules.breakout_bars, rules.regime_bars, pos]);
 
   return (
     <>
-      {error && <p className="sub">{error}</p>}
+      {error && <p className="sub" style={{ padding: "8px 12px 0", margin: 0 }}>{error}</p>}
       <div ref={box} className="chart vela" />
-      <div className="sub" style={{ fontSize: 11, marginTop: 4 }}>
+      <div className="sub" style={{ fontSize: 11, padding: "6px 12px 8px", borderTop: "1px solid var(--border)" }}>
         Chart: <a href="https://velacharts.dev" target="_blank" rel="noreferrer">Vela™ by LuxAlgo</a>
       </div>
     </>
