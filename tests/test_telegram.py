@@ -186,29 +186,35 @@ def test_startup_goes_to_system_thread():
 
 
 def test_announce_signal_card_content_and_route():
+    from wolf.textfmt import DIVIDER
+
     sess = FakeSession()
     n = TelegramNotifier(_settings(new_signal_thread_id="11"), session=sess)
     n.announce_signal(_signal())
     payload = sess.calls[0]
     assert payload["message_thread_id"] == "11"
     text = payload["text"]
-    assert "BTCUSDT LONG" in text
+    assert "BTCUSDT · LONG" in text
     assert "PREPUMP" in text
-    assert "Entry" in text and "SL" in text
-    assert "TP1" in text and "TP2" in text
+    assert DIVIDER in text
+    assert f"{DIVIDER}\n{DIVIDER}" not in text
+    assert text.index("Entry") < text.index("TP1") < text.index("TP2") < text.index("SL")
     assert "R:R" in text
     assert "Reason" in text and "Bollinger squeeze" in text
-    assert "────" not in text
+    assert "NEW SIGNAL" not in text
+    assert "MOMENTUM_NOW" not in text
 
 
 def test_signal_card_is_compact_and_keeps_jev_review_and_reasons():
+    from wolf.textfmt import DIVIDER
+
     sess = FakeSession()
     n = TelegramNotifier(_settings(), session=sess, risk=RiskSettings(plan_enabled=True))
     n.announce_signal(_signal(
         tp_ladder=[
-            {"level": 1, "price": 66500},
-            {"level": 2, "price": 68000},
-            {"level": 3, "price": 70000},
+            {"level": 1, "price": 66500, "r_multiple": 1.0, "allocation": 0.5},
+            {"level": 2, "price": 68000, "r_multiple": 2.0, "allocation": 0.3},
+            {"level": 3, "price": 70000, "r_multiple": 3.0, "allocation": 0.2},
         ],
         market_mood="SIDEWAYS",
         jev_verdict="LAYAK",
@@ -216,24 +222,42 @@ def test_signal_card_is_compact_and_keeps_jev_review_and_reasons():
         jev_score=0.81,
         jev_summary="tren:YA · cost:YA · bukti:YA · flow:RAGU",
         reasons=[
+            "[monitor] Learning boost +1 (MOMENTUM 54%WR)",
             "Breakout 20-bar high",
             "Volume 2.4x avg",
-            "EMA ribbon aligned",
-            "Fourth reason trimmed",
         ],
     ))
     text = sess.calls[0]["text"]
-    assert len(text.splitlines()) <= 12
-    assert "TRADE PLAN" not in text
-    assert "────" not in text
-    assert "Plan:" in text and "Margin" in text and "Lik" in text
+    assert (
+        text.index("Entry")
+        < text.index("TP1")
+        < text.index("TP2")
+        < text.index("TP3")
+        < text.index("SL")
+        < text.index("Score")
+        < text.index("PLAN")
+        < text.index("Jev:")
+        < text.index("Reason")
+    )
+    assert f"{DIVIDER}\n{DIVIDER}" not in text
+    assert "· 50%" in text and "· 30%" in text and "· 20%" in text
+    assert "1.0R" not in text
+    assert "BE WR" not in text
+    assert "NEW SIGNAL" not in text
+    assert "PLAN" in text and "Margin" in text and "Size" in text and "Lik" in text
     assert "Mood: SIDEWAYS (monitor)" in text
     assert "Jev: ✅ <b>LAYAK</b> (84% · noul 0.81) — <i>monitor</i>" in text
     assert "tren:YA · cost:YA · bukti:YA · flow:RAGU" in text
-    assert "Reason" in text
+    assert "[monitor] Learning boost" not in text
     assert "Breakout 20-bar high" in text
-    assert "EMA ribbon aligned" in text
-    assert "Fourth reason trimmed" not in text
+    assert "Volume 2.4x avg" in text
+
+    # Also verify no double divider when trade plan is disabled.
+    sess_no_plan = FakeSession()
+    n_no_plan = TelegramNotifier(_settings(), session=sess_no_plan, risk=RiskSettings(plan_enabled=False))
+    n_no_plan.announce_signal(_signal(reasons=["Breakout 20-bar high"]))
+    assert f"{DIVIDER}\n{DIVIDER}" not in sess_no_plan.calls[0]["text"]
+    assert "📝 Reason: Breakout 20-bar high" in sess_no_plan.calls[0]["text"]
 
 
 def test_on_event_routing():
