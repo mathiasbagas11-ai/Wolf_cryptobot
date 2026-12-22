@@ -486,8 +486,10 @@ class TelegramNotifier:
 
     @staticmethod
     def _reasons_block(s: Signal) -> str:
-        """Render up to 3 setup trigger reasons with a clear label."""
-        items = [r.strip() for r in (s.reasons or []) if r and r.strip()][:3]
+        """Render up to 3 setup trigger reasons, hiding [monitor] telemetry lines."""
+        raw = [r.strip() for r in (s.reasons or []) if r and r.strip()]
+        filtered = [r for r in raw if not r.lower().startswith("[monitor]")]
+        items = (filtered or raw)[:3]
         if not items:
             return ""
         if len(items) == 1:
@@ -498,11 +500,13 @@ class TelegramNotifier:
     def _signal_card(self, s: Signal) -> str:
         is_long = s.is_long
         ladder = s.tp_ladder or [{"level": 1, "price": s.tp}]
-        tp_parts = [
-            f"TP{r['level']} <code>{fmt_price(r['price'])}</code> "
-            f"({_pct(r['price'], s.entry_price, is_long):+.1f}%)"
-            for r in ladder
-        ]
+        tp_lines = []
+        for r in ladder:
+            alloc = f" · {r['allocation'] * 100:.0f}%" if r.get("allocation") else ""
+            tp_lines.append(
+                f"🎯 TP{r['level']}    <code>{fmt_price(r['price'])}</code> "
+                f"({_pct(r['price'], s.entry_price, is_long):+.2f}%){alloc}"
+            )
         sl_pct = _pct(s.sl, s.entry_price, is_long)
         risk = abs(s.entry_price - s.sl)
         reward = abs(ladder[-1]["price"] - s.entry_price)
@@ -512,12 +516,12 @@ class TelegramNotifier:
         mood = (getattr(s, "market_mood", "") or "").strip().upper()
         mood_part = f" · 🌡 Mood: {esc(mood)} (monitor)" if mood else ""
         return (
-            f"{self._dir_emoji(s.direction)} <b>{esc(s.symbol)} {esc(s.direction)}</b>"
-            f" · {esc(tag)} ({esc(tf)})\n"
-            f"💵 Entry <code>{fmt_price(s.entry_price)}</code>"
-            f" · 🛑 SL <code>{fmt_price(s.sl)}</code> ({sl_pct:+.2f}%)\n"
-            f"🎯 {' · '.join(tp_parts)}\n"
-            f"📊 Score {s.score} · R:R {rr:.1f}{mood_part}\n"
+            f"{self._dir_emoji(s.direction)} <b>{esc(s.symbol)} · {esc(s.direction)}</b>"
+            f" · {esc(tag)} ({esc(tf)})\n{DIVIDER}\n"
+            f"💵 Entry  <code>{fmt_price(s.entry_price)}</code>\n"
+            + "\n".join(tp_lines) + "\n"
+            f"🛑 SL     <code>{fmt_price(s.sl)}</code> ({sl_pct:+.2f}%)\n"
+            f"📊 Score {s.score} · R:R {rr:.1f}{mood_part}\n{DIVIDER}\n"
             f"{self._plan_block(s)}"
             f"{self._risk_block(s)}"
             f"{self._ai_block(s)}"
@@ -546,9 +550,10 @@ class TelegramNotifier:
         safe = "✅" if plan.liq_safe else "⚠️ liq dekat SL"
         fee_warn = " · ⚠️ fee >20%" if plan.fee_warning else ""
         return (
-            f"📐 Plan: <b>{plan.leverage}x</b> · Margin ${plan.margin:,.2f} "
-            f"· Risk ${plan.risk_amount:,.2f} ({plan.risk_pct:g}%) "
-            f"· Lik <code>{fmt_price(plan.liq_price)}</code> {safe}{fee_warn}\n"
+            f"📋 <b>PLAN</b> · Lev <b>{plan.leverage}x</b> · Margin ${plan.margin:,.2f} "
+            f"· Risk ${plan.risk_amount:,.2f} ({plan.risk_pct:g}%)\n"
+            f"• Size ${plan.notional:,.2f} · Lik <code>{fmt_price(plan.liq_price)}</code> {safe}{fee_warn}\n"
+            f"{DIVIDER}\n"
         )
 
     def _activated_text(self, s: Signal) -> str:
