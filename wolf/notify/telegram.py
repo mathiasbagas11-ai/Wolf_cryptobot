@@ -23,7 +23,7 @@ import requests
 
 from wolf.config import LadderSettings, TelegramSettings
 from wolf.models import Signal, Status
-from wolf.risk_plan import build_plan, render_plan
+from wolf.risk_plan import build_plan
 from wolf.textfmt import DIVIDER, esc, fmt_price, now
 
 log = logging.getLogger("wolf.telegram")
@@ -484,42 +484,46 @@ class TelegramNotifier:
         mark = "✅" if win_rate >= needed else "⚠️"
         return f" ({mark} vs {needed:.0f}% needed, {source})"
 
+    @staticmethod
+    def _reasons_block(s: Signal) -> str:
+        """Render up to 3 setup trigger reasons with a clear label."""
+        items = [r.strip() for r in (s.reasons or []) if r and r.strip()][:3]
+        if not items:
+            return ""
+        if len(items) == 1:
+            return f"📝 Reason: {esc(items[0])}\n"
+        bullets = "\n".join(f"• {esc(r)}" for r in items)
+        return f"📝 <b>Reason:</b>\n{bullets}\n"
+
     def _signal_card(self, s: Signal) -> str:
         is_long = s.is_long
         ladder = s.tp_ladder or [{"level": 1, "price": s.tp}]
-        # Each rung shows its R multiple and the size closed there, so the card
-        # states what the trade returns rather than only the best price it may
-        # touch — R:R alone describes the last rung, which rarely fills.
-        tp_lines = []
-        for r in ladder:
-            extra = []
-            if r.get("r_multiple"):
-                extra.append(f"{r['r_multiple']:.1f}R")
-            if r.get("allocation"):
-                extra.append(f"close {r['allocation'] * 100:.0f}%")
-            suffix = f"  · {' · '.join(extra)}" if extra else ""
-            tp_lines.append(
-                f"🎯 TP{r['level']}  <code>{fmt_price(r['price'])}</code>  "
-                f"({_pct(r['price'], s.entry_price, is_long):+.2f}%){suffix}"
-            )
+        tp_parts = [
+            f"TP{r['level']} <code>{fmt_price(r['price'])}</code> "
+            f"({_pct(r['price'], s.entry_price, is_long):+.1f}%)"
+            for r in ladder
+        ]
         sl_pct = _pct(s.sl, s.entry_price, is_long)
         risk = abs(s.entry_price - s.sl)
         reward = abs(ladder[-1]["price"] - s.entry_price)
         rr = reward / risk if risk else 0.0
-        reasons = "\n".join(f"• {esc(r)}" for r in s.reasons) or "• —"
+        tag = s.strategy or s.signal_type
+        tf = (s.timeframe or "15m").lower()
+        mood = (getattr(s, "market_mood", "") or "").strip().upper()
+        mood_part = f" · 🌡 Mood: {esc(mood)} (monitor)" if mood else ""
         return (
-            f"{self._dir_emoji(s.direction)} <b>NEW SIGNAL · {esc(s.signal_type)}</b>\n"
-            f"<b>{esc(s.symbol)}</b> · {esc(s.direction)}\n{DIVIDER}\n"
-            f"💵 Entry  <code>{fmt_price(s.entry_price)}</code>\n"
-            + "\n".join(tp_lines) + "\n"
-            f"🛑 SL     <code>{fmt_price(s.sl)}</code>  ({sl_pct:+.2f}%)\n"
-            f"📊 Score {s.score}/100 · {esc(s.confluence_level or '—')} · R:R {rr:.1f}\n"
-            f"⚡ {esc(s.strategy)} · {esc(s.entry_mode)} · {esc(_horizon(s))}\n{DIVIDER}\n"
+            f"{self._dir_emoji(s.direction)} <b>{esc(s.symbol)} {esc(s.direction)}</b>"
+            f" · {esc(tag)} ({esc(tf)})\n"
+            f"💵 Entry <code>{fmt_price(s.entry_price)}</code>"
+            f" · 🛑 SL <code>{fmt_price(s.sl)}</code> ({sl_pct:+.2f}%)\n"
+            f"🎯 {' · '.join(tp_parts)}\n"
+            f"📊 Score {s.score} · R:R {rr:.1f}{mood_part}\n"
             f"{self._plan_block(s)}"
             f"{self._risk_block(s)}"
             f"{self._ai_block(s)}"
             f"{self._jev_block(s)}"
-            f"{reasons}\n{self._stamp()}"
+            f"{self._reasons_block(s)}"
+            f"{self._stamp()}"
         )
 
     def _plan_block(self, s: Signal) -> str:
@@ -539,7 +543,13 @@ class TelegramNotifier:
         )
         if plan is None:
             return ""
-        return render_plan(plan, balance, fmt_price) + f"{DIVIDER}\n"
+        safe = "✅" if plan.liq_safe else "⚠️ liq dekat SL"
+        fee_warn = " · ⚠️ fee >20%" if plan.fee_warning else ""
+        return (
+            f"📐 Plan: <b>{plan.leverage}x</b> · Margin ${plan.margin:,.2f} "
+            f"· Risk ${plan.risk_amount:,.2f} ({plan.risk_pct:g}%) "
+            f"· Lik <code>{fmt_price(plan.liq_price)}</code> {safe}{fee_warn}\n"
+        )
 
     def _activated_text(self, s: Signal) -> str:
         return (

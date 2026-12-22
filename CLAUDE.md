@@ -314,9 +314,15 @@ believed the biggest lever; measured across 6 variants, does not move),
 tighter entries for win rate, cost-model refinement, LLM in the signal path,
 and the 350-trade sample target.
 
-## Status — 2026-12-22, dashboard UI redesigned (Obsidian Slate); /carrytest read & Jev signal monitor recorded
+## Status — 2026-12-22, Binance archive, DSR, mood monitor, simpler Telegram card & Obsidian Slate dashboard
 
-1253 tests (6 new carrytest tests). Working tree clean after commit.
+- **Binance Public Data archive** (`wolf/exchange/binance_archive.py`): key-less `data.binance.vision` monthly ZIP loader (UM/spot klines + UM funding, atomic disk cache, µs/ms/s normalizer) wired to `/carrytest binance [months] [jev]` with survivorship caveat.
+- **Deflated Sharpe Ratio & hypothesis discipline** (`wolf/stats.py`, `wolf/hypotheses.py`, `wolf/hypotheses.json`): pure-Python DSR (`/dsr`), mandatory `kind` and `counterparty_thesis` for `strategy`/`filter` entries (50 entries, 36 strategy/filter trials).
+- **4-state BTC 1h Market Mood monitor** (`wolf/mood.py`): deterministic `TRENDING`/`SIDEWAYS`/`CHOPPY`/`CRASH`/`UNKNOWN` with 2-bar hysteresis, strictly monitor-only (`/mood`, stamped on signals, `/diag` `by_mood` + `mood:CALM-STRESS` inside BH-FDR).
+- **Simplified Telegram signal card** (`wolf/notify/telegram.py`): compact mobile-friendly layout (no `DIVIDER`, 1-line Plan, inline Mood tag) keeping Jev review + 4-check breakdown and up to 3 labeled `Reason:` bullets; `/calc` retains full `render_plan`.
+- **Dashboard UI redesigned** (PR #57, `dashboard/` only): Obsidian Slate terminal layout on `wolf-cryptobot.vercel.app`.
+
+No live detector, gate, threshold, or v2 rule changed (Rule 1 & Rule 4). Local compatible suite: 1149 passed, 0 failed (9 optional-dep test files skipped in offline sandbox due to absent `numpy`/`pandas`/`apscheduler`/`httpx`). Working tree clean after commit.
 
 ### Start here (handoff written 2026-10-20 for the next session)
 
@@ -2137,7 +2143,9 @@ Entry point `python -m wolf.main` (Procfile worker). Wiring lives only in
 |---|---|
 | `wolf/diagnose.py` | the diagnostic card — the project's centre of gravity |
 | `wolf/diagnose.py` `sess:` | TRAP+SCALP split by UTC session of creation; one pre-registered London/NY vs Asia/late contrast |
-| `wolf/stats.py` | BH-FDR, Student-t, Welch gap with the overlap discount |
+| `wolf/stats.py` | BH-FDR, Student-t, Welch gap with the overlap discount, and pure-Python Deflated Sharpe Ratio (DSR) |
+| `wolf/exchange/binance_archive.py` | key-less `data.binance.vision` monthly ZIP archive loader (UM/spot klines + UM funding, disk cache, µs/ms/s normalizer) |
+| `wolf/mood.py` | 4-state deterministic BTC 1h market mood monitor (`TRENDING`/`SIDEWAYS`/`CHOPPY`/`CRASH`, 2-bar hysteresis, `/mood`, `/diag` `mood:CALM-STRESS`, monitor only) |
 | `wolf/whatif.py` | paired re-scoring: stop rules, ladder geometry, whale policies |
 | `wolf/chase_audit.py` | grades what the chase gate dropped (settled: not a lever) |
 | `wolf/contest_audit.py` | pairs each displaced candidate against the winner that beat it |
@@ -2149,7 +2157,7 @@ Entry point `python -m wolf.main` (Procfile worker). Wiring lives only in
 | `wolf/lowtftest.py` | v2's rule bar for bar on 1h / 15m (rejected) and 1d spot long-only vs the same trades on random days (`/trendtest 1h`, `/trendtest 15m`, `/trendtest 1d`) |
 | `wolf/holdtest.py` | spot daily portfolios: v2's breakout vs holding the basket while BTC > its 300-day mean, paired block-bootstrap Sharpe (`/holdtest`) |
 | `wolf/fundtest.py` | offline walk-forward hedged funding-rate farming test: Hyperliquid vs Bybit/OKX/Binance, 15d→24h gap→15d ×5, steady ≥80% vs peak, fold-coherent random baseline (`/fundtest`) |
-| `wolf/carrytest.py` | offline Engine 1 beta-neutral cross-sectional funding carry test on OKX top-20 USDT-SWAP: funding vs price PnL, 2× cost, drop top-3, worst months, coin-permutation null, Kill Board (`/carrytest`, `/carrytest jev`) |
+| `wolf/carrytest.py` | offline Engine 1 beta-neutral cross-sectional funding carry test (OKX top-20 or Binance Public Data archive): funding vs price PnL, 2× cost, drop top-3, worst months, coin-permutation null, DSR, Kill Board (`/carrytest [binance [bulan]] [jev]`) |
 | `wolf/news/scorer.py` | anti-hallucination text scorer foundation (`score × relevance × novelty`, verbatim quote check, version stamp, disagreement check, calibration) — measurement-only, not on signal path |
 | `wolf/jev.py` | 🧠 TypeSafe Jev (`POST /v1/systemone`): on-demand `/diag` audit (`/jev [jam]`, `/jev ask <q>`) + monitor-only per-signal judge (`JevSignalJudge`, `JEV_SIGNAL_MONITOR=true`, stamps `LAYAK`/`RAGU`/`SKIP`, graded in `/diag` as `jev:LAYAK-SKIP`, never blocks) |
 | `wolf/openbot.py` | 🤖 referee for an outside LLM agent's calls (`/ob`, `POST /openbot/signals`): Wolf sets the entry, grades on 15m, own ledger `openbot_paper`, `/openbot` vs v2 vs old bot |
@@ -2161,7 +2169,7 @@ Entry point `python -m wolf.main` (Procfile worker). Wiring lives only in
 | `wolf/tracker.py` `history()` | capped outcome log + permanent `signal_outcomes_archive.jsonl`; what `/diag` windows read |
 | `wolf/rebank.py` | one-shot re-booking of timeout rows that forgot a banked rung (`/rebank`, `python -m wolf.rebank`) |
 | `wolf/screener.py` | the gate order — cheap disqualifiers before expensive ones |
-| `wolf/hypotheses.json` | what has been settled, and what settled it |
+| `wolf/hypotheses.json` | what has been settled, `kind`, `counterparty_thesis`, and cumulative DSR trial count (50 entries, 36 strategy/filter trials) |
 
 Commit messages here explain **why**, in prose, including what was rejected and
 what the change costs. Match that. Tests are named as the sentence they prove.

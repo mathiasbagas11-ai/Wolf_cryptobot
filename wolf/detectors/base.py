@@ -67,6 +67,9 @@ class SignalCandidate:
     jev_score: Optional[float] = None
     jev_summary: str = ""
     jev_checks: dict = field(default_factory=dict)
+    # Populated by Screener from MarketMoodProvider (monitor mode, never blocks):
+    # TRENDING | SIDEWAYS | CHOPPY | CRASH | "".
+    market_mood: str = ""
     # Risk gates (monitor mode): set when the signal trades against the market
     # regime or comes from an underperforming strategy. Kept for win-rate study.
     against_regime: bool = False

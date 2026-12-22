@@ -158,3 +158,70 @@ def test_an_unreadable_registry_never_renders_as_nothing_tried(
     reply = _router(store, fake_client).handle("/tested")
     assert "unreadable" in reply
     assert "WOLF-HYPOTHESES" not in reply
+
+
+# ── kind, counterparty_thesis, and DSR trial counter ────────────────────────
+
+
+def test_every_shipped_strategy_and_filter_has_kind_and_counterparty_thesis():
+    from wolf.hypotheses import KINDS, THESIS_REQUIRED_KINDS, strategy_trial_count, trial_summary
+
+    entries = load()
+    for e in entries:
+        assert e.get("kind") in KINDS
+        if e["kind"] in THESIS_REQUIRED_KINDS:
+            assert str(e.get("counterparty_thesis", "")).strip()
+
+    summary = trial_summary(entries)
+    assert summary["total"] == len(entries)
+    assert summary["strategy_trials"] >= 30
+    assert strategy_trial_count() == summary["strategy_trials"]
+
+    by_id = {e["id"]: e for e in entries}
+    assert by_id["cross-sectional-funding-carry-binance-archive"]["status"] == "OPEN"
+    assert by_id["market-mood-4state-monitor"]["status"] == "OPEN"
+
+
+def test_strategy_or_filter_without_counterparty_thesis_is_rejected(tmp_path):
+    path = _write(tmp_path, {"entries": [
+        {"id": "s1", "kind": "strategy", "question": "Does it?", "status": "OPEN", "evidence": "none"}
+    ]})
+    with pytest.raises(RegistryError, match="counterparty_thesis"):
+        load(path)
+
+    path2 = _write(tmp_path, {"entries": [
+        {"id": "f1", "kind": "filter", "question": "Does it?", "status": "OPEN", "evidence": "none"}
+    ]})
+    with pytest.raises(RegistryError, match="counterparty_thesis"):
+        load(path2)
+
+
+def test_invalid_kind_is_rejected_at_load(tmp_path):
+    path = _write(tmp_path, {"entries": [
+        {"id": "x", "kind": "vibes", "question": "Does it?", "status": "OPEN", "evidence": "none"}
+    ]})
+    with pytest.raises(RegistryError, match="vibes"):
+        load(path)
+
+
+def test_render_prints_dsr_trial_count_and_why_line(tmp_path):
+    path = _write(tmp_path, {"entries": [
+        {
+            "id": "carry",
+            "kind": "strategy",
+            "counterparty_thesis": "Crowded longs pay funding to hedged shorts.",
+            "question": "Does carry pay?",
+            "status": "OPEN",
+            "evidence": "pre-registered",
+        },
+        {
+            "id": "typo",
+            "kind": "bug",
+            "question": "Was it broken?",
+            "status": "ADOPTED",
+            "evidence": "fixed",
+        },
+    ]})
+    out = render(load(path))
+    assert "DSR N=1" in out
+    assert "Why: Crowded longs pay funding to hedged shorts." in out
