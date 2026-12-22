@@ -49,7 +49,9 @@ _HELP = (
     "<code>/trendtest 1d</code> — aturan v2 di 1D, spot, long only saat BTC naik (~1 min)\n"
     "<code>/holdtest</code> — spot: breakout v2 vs cuma pegang koin selama BTC di atas rata-rata 300 hari (~2 min)\n"
     "<code>/fundtest</code> — tes walk-forward funding-rate farming Hyperliquid vs CEX (~1–2 min, offline)\n"
-    "<code>/carrytest [jev]</code> — tes Engine 1 beta-neutral funding carry di top 20 OKX perp (+ 4 tes siksa; tambah <code>jev</code> biar divonis Jev)\n"
+    "<code>/carrytest [binance [bulan]] [jev]</code> — tes Engine 1 beta-neutral funding carry (default OKX; tambah <code>binance</code> untuk arsip multi-tahun data.binance.vision, <code>jev</code> biar divonis Jev)\n"
+    "<code>/dsr &lt;sharpe&gt; &lt;hari&gt; [N]</code> — cek Deflated Sharpe Ratio vs jumlah percobaan (default N dari /tested)\n"
+    "<code>/mood</code> — 🌡 mood market BTC 1h saat ini (TRENDING/SIDEWAYS/CHOPPY/CRASH, monitor only)\n"
     "<code>/jev [jam]</code> — 🧠 minta Jev (TypeSafe) audit kartu /diag vs kode Wolf (default 720j); "
     "<code>/jev ask &lt;pertanyaan&gt;</code> — tanya 1 pertanyaan Ya/Tidak ke Jev\n"
     "<code>/montecarlo</code> — how deep the losing run could get, net of costs "
@@ -129,6 +131,10 @@ class CommandRouter:
             return self._fundtest()
         if cmd == "carrytest":
             return self._carrytest(arg)
+        if cmd == "dsr":
+            return self._dsr(arg)
+        if cmd == "mood":
+            return self._mood()
         if cmd in ("mae", "mfe", "excursion"):
             return self._excursion(arg)
         if cmd == "beta":
@@ -752,26 +758,51 @@ class CommandRouter:
         return f"<pre>{esc(fundtest.render(report))}</pre>"
 
     def _carrytest(self, arg: str = "") -> str:
-        """Offline Engine 1 beta-neutral carry backtest (+ optional Jev audit)."""
+        """Offline Engine 1 beta-neutral carry backtest (+ optional Binance archive / Jev audit)."""
+        from pathlib import Path
         from wolf import carrytest
 
-        sub = (arg or "").strip().lower()
-        if sub not in ("", "jev"):
-            return "⚠️ Pakai: <code>/carrytest</code> atau <code>/carrytest jev</code>"
+        tokens = [t.lower() for t in (arg or "").split() if t.strip()]
+        source = "okx"
+        months = 24
+        use_jev = False
+        usage = "⚠️ Pakai: <code>/carrytest</code>, <code>/carrytest jev</code>, atau <code>/carrytest binance [bulan] [jev]</code>"
+
+        idx = 0
+        if idx < len(tokens) and tokens[idx] == "binance":
+            source = "binance"
+            idx += 1
+            if idx < len(tokens) and tokens[idx].isdigit():
+                months = max(6, min(60, int(tokens[idx])))
+                idx += 1
+        if idx < len(tokens) and tokens[idx] == "jev":
+            use_jev = True
+            idx += 1
+        if idx != len(tokens):
+            return usage
+
+        settings = getattr(self._app, "settings", None)
+        cache_dir = None
+        if source == "binance":
+            state_dir = getattr(settings, "state_dir", "") if settings is not None else ""
+            if state_dir:
+                cache_dir = Path(state_dir) / "binance_archive"
 
         try:
-            report = carrytest.backtest()
+            if source == "binance":
+                report = carrytest.backtest(source="binance", months=months, cache_dir=cache_dir)
+            else:
+                report = carrytest.backtest()
         except Exception:
             log.exception("Carry backtest failed")
             return "⚠️ Carry backtest failed — see logs."
 
         card = carrytest.render(report)
-        if sub != "jev" or report.get("error"):
+        if not use_jev or report.get("error"):
             return f"<pre>{esc(card)}</pre>"
 
         from wolf.jev import JevError, evaluate_carry, render_carry_eval
 
-        settings = getattr(self._app, "settings", None)
         api_key = getattr(settings, "typesafe_api_key", "")
         if not (api_key or "").strip():
             return (
@@ -789,6 +820,71 @@ class CommandRouter:
             log.exception("Jev carry audit failed")
             return f"<pre>{esc(card)}</pre>\n⚠️ Jev gagal audit — see logs."
         return f"<pre>{esc(card)}\n\n{esc(audit)}</pre>"
+
+    def _dsr(self, arg: str = "") -> str:
+        """Check whether an annualized Sharpe survives Deflated Sharpe Ratio."""
+        import math
+        from wolf.hypotheses import RegistryError, strategy_trial_count
+        from wolf.stats import deflated_sharpe_from_stats
+
+        usage = (
+            "⚠️ Pakai: <code>/dsr &lt;sharpe_tahunan&gt; &lt;hari&gt; [N_percobaan]</code>\n"
+            "Contoh: <code>/dsr 2.0 365</code> (N default diambil dari <code>/tested</code>)"
+        )
+        parts = (arg or "").split()
+        if len(parts) not in (2, 3):
+            return usage
+        try:
+            sharpe_ann = float(parts[0])
+            days = int(parts[1])
+            n_trials = int(parts[2]) if len(parts) == 3 else None
+        except ValueError:
+            return usage
+        if not math.isfinite(sharpe_ann) or days < 3 or (n_trials is not None and n_trials < 1):
+            return usage
+
+        source_txt = "manual"
+        if n_trials is None:
+            try:
+                n_trials = strategy_trial_count()
+                source_txt = "registry /tested"
+            except RegistryError as exc:
+                return f"⚠️ Registry tidak terbaca: {esc(str(exc))}"
+
+        sr_daily = sharpe_ann / math.sqrt(365.0)
+        res = deflated_sharpe_from_stats(
+            sr_daily, days, n_trials, periods_per_year=365.0
+        )
+        if not res["valid"]:
+            return "⚠️ Input tidak valid untuk perhitungan DSR."
+
+        verdict = "PASS" if res["passes_95"] else "FAIL"
+        t_mark = "OK" if res["passes_t3"] else "LOW"
+        lines = [
+            f"DSR CHECK | {verdict} (bar >=95%)",
+            f"input    Sharpe {sharpe_ann:+.2f}/th · {days} hari · N={n_trials} ({source_txt})",
+            f"luck bar min SR* {res['sr0_annual']:+.2f}/th (ekspektasi max dari noise murni)",
+            f"t-stat   {res['t_stat']:+.2f} [{t_mark}] (bar >=3.0 untuk edge baru)",
+            f"DSR      {res['dsr'] * 100:.1f}% (z={res['z_score']:+.2f})",
+            "note     Asumsi return harian mendekati normal (skew=0, kurt=3).",
+        ]
+        return f"<pre>{esc(chr(10).join(lines))}</pre>"
+
+    def _mood(self) -> str:
+        """Current BTC 1h 4-state market mood reading (monitor only)."""
+        from wolf.mood import render_mood
+
+        provider = getattr(self._app, "mood_provider", None)
+        if provider is None:
+            return "⚠️ Mood monitor belum aktif."
+        try:
+            reading = provider.read(force=True)
+            switches = provider.switches()
+            sym = getattr(getattr(getattr(self._app, "settings", None), "risk", None), "regime_symbol", "BTCUSDT")
+        except Exception:
+            log.exception("Mood read failed")
+            return "⚠️ Gagal membaca mood market — see logs."
+        return f"<pre>{esc(render_mood(reading, switches, symbol=sym))}</pre>"
 
     def _lowtftest(self, arg: str) -> str:
         """v2's rule bar for bar on 1h or 15m, offline (see wolf.lowtftest)."""

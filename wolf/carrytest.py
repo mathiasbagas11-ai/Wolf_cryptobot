@@ -799,6 +799,7 @@ def _summarise_sim(
         "dial_triggers": dial_triggers,
         "start_date": _fmt_date(records[0]["day_ms"]),
         "end_date": _fmt_date(records[-1]["day_ms"]),
+        "_daily_nets": list(nets),
     }
 
 
@@ -809,8 +810,12 @@ def evaluate(
     stress_fee_bps: float = STRESS_FEE_BPS,
     draws: int = DRAWS,
     seed: int = SEED,
+    n_trials: Optional[int] = None,
 ) -> dict:
-    """Evaluate Engine 1 + all 4 BREAK stress tests + permutation null."""
+    """Evaluate Engine 1 + all 4 BREAK stress tests + permutation null + DSR."""
+    from wolf.hypotheses import strategy_trial_count
+    from wolf.stats import deflated_sharpe
+
     coins_data = data.get("coins") or {}
     meta = dict(data.get("meta") or {})
     panel = _prepare_panel(coins_data)
@@ -818,7 +823,9 @@ def evaluate(
         return {"meta": meta, "fee_bps": fee_bps, "stress_fee_bps": stress_fee_bps, "error": panel["error"]}
 
     main = simulate_carry(panel, fee_bps=fee_bps)
+    daily_nets = main.pop("_daily_nets", [])
     stress_2x = simulate_carry(panel, fee_bps=stress_fee_bps)
+    stress_2x.pop("_daily_nets", None)
 
     # Stress 2: drop top 3 contributing coins (never drop BTC benchmark from data,
     # only exclude them from the tradable basket if BTC is among top 3).
@@ -827,6 +834,7 @@ def evaluate(
     panel_drop3 = _prepare_panel(coins_data, exclude_coins=top3_insts)
     if not panel_drop3.get("error"):
         drop_top3 = simulate_carry(panel_drop3, fee_bps=fee_bps)
+        drop_top3.pop("_daily_nets", None)
     else:
         drop_top3 = {"total_net_pct": 0.0, "funding_pnl_pct": 0.0, "error": panel_drop3["error"]}
 
@@ -849,6 +857,9 @@ def evaluate(
         sum(1 for b in base_nets if main["total_net_pct"] > b) / len(base_nets) * 100.0
         if base_nets else 0.0
     )
+
+    trials = int(n_trials) if n_trials is not None else strategy_trial_count()
+    dsr_report = deflated_sharpe(daily_nets, n_trials=max(1, trials), periods_per_year=365.0)
 
     # Pre-registered verdict & failure reasons
     fail_reasons: list[str] = []
@@ -909,6 +920,7 @@ def evaluate(
             "p975_pct": base_p975,
             "beats_pct": beats_pct,
         },
+        "dsr": dsr_report,
         "kill_board": kill_board,
         "error": "",
     }
@@ -917,22 +929,53 @@ def evaluate(
 def backtest(
     data: Optional[dict] = None,
     *,
+    source: str = "okx",
+    months: int = 24,
+    cache_dir: Optional[Path] = None,
     fee_bps: float = FEE_BPS,
     stress_fee_bps: float = STRESS_FEE_BPS,
     draws: int = DRAWS,
     seed: int = SEED,
+    n_trials: Optional[int] = None,
 ) -> dict:
-    """Fetch public OKX SWAP history (unless ``data`` supplied) and evaluate."""
+    """Fetch public OKX SWAP or Binance Public Data archive history and evaluate."""
+    src = (source or "okx").strip().lower()
     if data is None:
-        data = fetch_all()
+        if src == "binance":
+            cache_key = ("binance", int(months))
+            cached_hit = None
+            if cache_key in _CACHE:
+                ts_cached, cached = _CACHE[cache_key]
+                if (time.time() - ts_cached) < _CACHE_TTL_S:
+                    cached_hit = cached
+            if cached_hit is not None:
+                data = cached_hit
+            else:
+                from wolf.exchange.binance_archive import BinanceArchiveClient
+
+                data = BinanceArchiveClient(cache_dir=cache_dir).fetch_carry_dataset(
+                    months=int(months)
+                )
+                if data.get("coins"):
+                    _CACHE[cache_key] = (time.time(), data)
+        else:
+            data = fetch_all()
     if not (data.get("coins") or {}):
+        label = "Binance Public Data archive" if src == "binance" else "OKX SWAP"
         return {
             "meta": dict(data.get("meta") or {}),
             "fee_bps": fee_bps,
             "stress_fee_bps": stress_fee_bps,
-            "error": "no OKX SWAP funding/candle data returned",
+            "error": f"no {label} funding/candle data returned",
         }
-    return evaluate(data, fee_bps=fee_bps, stress_fee_bps=stress_fee_bps, draws=draws, seed=seed)
+    return evaluate(
+        data,
+        fee_bps=fee_bps,
+        stress_fee_bps=stress_fee_bps,
+        draws=draws,
+        seed=seed,
+        n_trials=n_trials,
+    )
 
 
 def render(report: dict) -> str:
@@ -941,10 +984,14 @@ def render(report: dict) -> str:
         return f"CARRY-TEST | error: {report['error']}"
 
     meta = report.get("meta") or {}
+    venue = meta.get("venue") or "okx"
+    is_binance = venue == "binance-archive"
+    venue_label = "Binance Archive" if is_binance else "OKX"
     m = report["main"]
     s2 = report["stress_2x"]
     d3 = report["drop_top3"]
     base = report["baseline"]
+    dsr = report.get("dsr") or {}
     kb = report["kill_board"]
 
     rl_txt = " · 429!" if meta.get("rate_limited") else ""
@@ -952,7 +999,7 @@ def render(report: dict) -> str:
     dropped_txt = ",".join(d3["dropped"]) or "—"
 
     lines = [
-        f"CARRY-TEST | Engine 1 beta-neutral carry | OKX top {TOP_N} (short {LEG_SIZE} / long {LEG_SIZE})",
+        f"CARRY-TEST | Engine 1 beta-neutral carry | {venue_label} top {TOP_N} (short {LEG_SIZE} / long {LEG_SIZE})",
         f"data     {m['start_date']}..{m['end_date']} ({m['days']}d, active {m['active_days']}d) · "
         f"coins {report['coins_tested']}/{meta.get('universe_count', report['coins_tested'])} · "
         f"fee {report['fee_bps']:.0f}bps{rl_txt}",
@@ -968,13 +1015,24 @@ def render(report: dict) -> str:
         f"null     base med {base['median_pct']:+.2f}% p97.5 {base['p975_pct']:+.2f}% · "
         f"beats {base['beats_pct']:.1f}% (bar >={report['pass_line']:.1f}%, {report['draws']} draws)",
     ]
+    if dsr.get("valid"):
+        lines.append(
+            f"dsr      DSR {dsr['dsr'] * 100:.1f}% "
+            f"(N={dsr['n_trials']} trials, min SR* {dsr['sr0_annual']:+.2f}, "
+            f"t={dsr['t_stat']:+.2f}, bar >=95%)"
+        )
     if report["fail_reasons"]:
         lines.append("failed   " + " ; ".join(report["fail_reasons"]))
     lines.append(
         f"killbrd  fund<={kb['min_funding_share_30d_pct']}% (30d) | |beta|>{kb['max_abs_beta_3d']:.2f} (3d) | "
         f"DD>{kb['max_dd_pct']:.1f}% | spread<cost ({kb['spread_below_cost_days']}d)"
     )
-    lines.append(
-        "note     Offline OKX perp test (daily rebalance, 15% coin cap) — never touches live bot or v2."
-    )
+    if is_binance:
+        lines.append(
+            "note     Offline Binance Public Data UM archive (fixed 20-coin basket, mild survivorship caveat) — never touches live bot or v2."
+        )
+    else:
+        lines.append(
+            "note     Offline OKX perp test (daily rebalance, 15% coin cap) — never touches live bot or v2."
+        )
     return "\n".join(lines)

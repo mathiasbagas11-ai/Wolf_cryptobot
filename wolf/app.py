@@ -86,6 +86,7 @@ class Application:
     whale_collector: Optional[WhaleHyperliquidCollector] = None
     premium_collector: Optional[CoinbasePremiumCollector] = None
     macro_collector: Optional[MacroFlowCollector] = None
+    mood_provider: object = None      # wolf.mood.MarketMoodProvider (monitor only)
     anomaly: object = None            # anomaly.scanner.AnomalyScanner (optional)
 
     def warm_start_learning(self) -> None:
@@ -326,12 +327,19 @@ def build_application(settings: Settings | None = None) -> Application:
             settings.typesafe_model,
         )
 
+    from wolf.mood import MarketMoodProvider
+
+    mood_provider = MarketMoodProvider(
+        client, store=store, symbol=settings.risk.regime_symbol
+    )
+
     detectors = default_detectors(ladder=settings.ladder, flow_veto=settings.flow_veto)
     screener = Screener(
         client, tracker, detectors, notifier=notifier,
         context_provider=context_provider,
         validator=validator,
         jev_judge=jev_judge,
+        mood_provider=mood_provider,
         veto_min_confidence=settings.ai.veto_min_confidence,
         regime_provider=regime_provider,
         macro_provider=macro_provider,
@@ -456,6 +464,7 @@ def build_application(settings: Settings | None = None) -> Application:
         v2=v2,
         openbot=openbot,
         deepdive=deepdive,
+        mood_provider=mood_provider,
         anomaly=anomaly,
         **collectors,
     )

@@ -551,7 +551,7 @@ _COLLECTOR_KEYS = {
 #: — an all-NONE column means the engine simply had nothing to say, which is a
 #: finding rather than an outage, and quoting a collector status for it would
 #: name a fault that does not exist.
-_NO_COLLECTOR = ("learn", "conv", "liq", "combo", "sess", "jev")
+_NO_COLLECTOR = ("learn", "conv", "liq", "combo", "sess", "jev", "mood")
 
 
 def _collector_status(tracker, key: str) -> str:
@@ -1006,6 +1006,24 @@ def diagnose(
         overlap,
     )
 
+    # 4-state market mood monitor buckets (TRENDING/SIDEWAYS/CHOPPY/CRASH).
+    # Kept empty until at least one signal carries market_mood so historical
+    # windows do not add NO_MOOD to the BH-FDR family.
+    from wolf.mood import CALM_MOODS, STRESS_MOODS
+
+    _mood_label = lambda o: (getattr(o, "market_mood", "") or "NO_MOOD")
+    _raw_mood = _buckets_by(_mood_label)
+    by_mood = (
+        _with_measured_cost(_raw_mood, _mood_label)
+        if any(k != "NO_MOOD" for k in _raw_mood)
+        else {}
+    )
+    mood_edge = mean_gap(
+        [r_multiple_of(o) for o in traded if getattr(o, "market_mood", "") in CALM_MOODS],
+        [r_multiple_of(o) for o in traded if getattr(o, "market_mood", "") in STRESS_MOODS],
+        overlap,
+    )
+
     # Whale stance crossed with strategy, because the one-dimensional split
     # cannot tell a real effect from a bookkeeping artefact. If the strategies
     # that lose are also the ones whose signals whales happen to agree with,
@@ -1084,10 +1102,14 @@ def diagnose(
                 by_liquidity, by_combo, by_session]
     if by_jev_verdict:
         families.append(by_jev_verdict)
+    if by_mood:
+        families.append(by_mood)
     if ai_edge is not None:
         families.append({"ai_edge": ai_edge})
     if jev_edge is not None:
         families.append({"jev_edge": jev_edge})
+    if mood_edge is not None:
+        families.append({"mood_edge": mood_edge})
     if combo_edge is not None:
         families.append({"combo_edge": combo_edge})
     if session_edge is not None:
@@ -1188,6 +1210,7 @@ def diagnose(
         "by_onchain_bias": by_onchain_bias,
         "by_ai_verdict": by_ai_verdict,
         "by_jev_verdict": by_jev_verdict,
+        "by_mood": by_mood,
         "by_learning_action": by_learning_action,
         "by_evidence": by_evidence,
         "by_conviction": by_conviction,
@@ -1198,6 +1221,7 @@ def diagnose(
         "session_edge": session_edge,
         "ai_edge": ai_edge,
         "jev_edge": jev_edge,
+        "mood_edge": mood_edge,
         "collector_status": {
             label: _collector_status(tracker, key)
             for label, key in _COLLECTOR_KEYS.items()
@@ -1380,6 +1404,7 @@ def render_digest(diag: dict) -> str:
         ("onchain", "NO_DATA", diag.get("by_onchain_bias") or {}),
         ("ai", "NO_AI", diag.get("by_ai_verdict") or {}),
         ("jev", "NO_JEV", diag.get("by_jev_verdict") or {}),
+        ("mood", "NO_MOOD", diag.get("by_mood") or {}),
         ("learn", "NONE", diag.get("by_learning_action") or {}),
         ("evidence", "UNRECORDED", diag.get("by_evidence") or {}),
         ("conv", "UNRANKED", diag.get("by_conviction") or {}),
@@ -1453,6 +1478,15 @@ def render_digest(diag: dict) -> str:
             f"se={jgap['se_r']:.3f} t={jgap['t']:+.2f} df={jgap['df']} "
             f"{_fdr_col(jgap)}(n={jgap['n_a']}v{jgap['n_b']} "
             f"eff={jgap['eff_n']} nom_t={jgap['t_nominal']:+.2f})"
+        )
+
+    mgap = diag.get("mood_edge")
+    if mgap:
+        lines.append(
+            f"{'mood:CALM-STRESS':<22} gap={mgap['gap_r']:+.3f}R "
+            f"se={mgap['se_r']:.3f} t={mgap['t']:+.2f} df={mgap['df']} "
+            f"{_fdr_col(mgap)}(n={mgap['n_a']}v{mgap['n_b']} "
+            f"eff={mgap['eff_n']} nom_t={mgap['t_nominal']:+.2f})"
         )
 
     # Cross-tab, printed only when a whale stance actually varies within a
@@ -1530,9 +1564,10 @@ def render_digest(diag: dict) -> str:
     n_family = -sum(1 for k in (diag.get("by_conviction") or {}) if k in OUTCOME_DEFINED_CONV) + sum(
         len(diag.get(k) or {})
         for k in ("by_strategy", "by_whale_stance", "by_onchain_bias",
-                  "by_ai_verdict", "by_jev_verdict", "by_learning_action", "by_evidence",
+                  "by_ai_verdict", "by_jev_verdict", "by_mood", "by_learning_action", "by_evidence",
                   "by_conviction", "by_liquidity", "by_combo", "by_session")
     ) + (1 if diag.get("ai_edge") else 0) + (1 if diag.get("jev_edge") else 0) \
+        + (1 if diag.get("mood_edge") else 0) \
         + (1 if diag.get("combo_edge") else 0) + (1 if diag.get("session_edge") else 0)
     if n_family:
         lines.append(

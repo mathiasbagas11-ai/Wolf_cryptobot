@@ -262,6 +262,10 @@ class Signal:
     jev_summary: str = ""
     jev_checks: dict = field(default_factory=dict)
 
+    # 4-state market mood label at signal time (monitor mode, never blocks):
+    # TRENDING | SIDEWAYS | CHOPPY | CRASH | "" ("" = off / unknown).
+    market_mood: str = ""
+
     # Risk-gate flags (monitor mode). against_regime: the entry fought the broad
     # market trend; weak_strategy: emitted by an underperforming strategy. Both
     # are recorded but don't block, so we can later compare their win-rates.

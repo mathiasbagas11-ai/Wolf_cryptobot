@@ -234,6 +234,7 @@ class Screener:
         context_provider=None,
         validator=None,
         jev_judge=None,
+        mood_provider=None,
         veto_min_confidence: int = 70,
         regime_provider=None,
         account=None,
@@ -258,6 +259,7 @@ class Screener:
         self._context_provider = context_provider
         self._validator = validator
         self._jev_judge = jev_judge
+        self._mood_provider = mood_provider
         self._veto_min_confidence = veto_min_confidence
         self._regime_provider = regime_provider
         self._macro_provider = macro_provider
@@ -579,6 +581,17 @@ class Screener:
             except Exception:  # a macro hiccup must never break the scan
                 log.warning("Composite regime snapshot failed", exc_info=True)
         return MarketContext(trend=self._current_regime())
+
+    def _current_mood(self) -> str:
+        """Resolve the 4-state market mood label once per cycle (monitor only)."""
+        if self._mood_provider is None:
+            return ""
+        try:
+            mood = str(self._mood_provider.current() or "").strip().upper()
+            return "" if mood == UNKNOWN else mood
+        except Exception:  # a mood hiccup must never break the scan
+            log.warning("Market mood snapshot failed", exc_info=True)
+            return ""
 
     def _drawdown_paused(self) -> bool:
         """True when paper equity has fallen far enough below its peak to pause.
@@ -1002,6 +1015,7 @@ class Screener:
             return recorded
         ctx = self._current_context()
         regime = ctx.trend
+        mood = self._current_mood()
         weak = self._weak_strategies()
         # One book-ticker request covers every symbol, so the spread snapshot
         # is cycle-wide like the rest of the state above. A venue that serves
@@ -1020,6 +1034,7 @@ class Screener:
             if not candidate:
                 continue
             candidate.spread_bps = spreads.get(symbol)
+            candidate.market_mood = mood
             if not self._apply_learning(candidate):
                 continue
             if self._gate_candidate(candidate, regime, weak):
@@ -1072,6 +1087,7 @@ class Screener:
                 jev_score=candidate.jev_score,
                 jev_summary=candidate.jev_summary,
                 jev_checks=candidate.jev_checks,
+                market_mood=candidate.market_mood,
                 against_regime=candidate.against_regime,
                 weak_strategy=candidate.weak_strategy,
                 learning_action=candidate.learning_action,

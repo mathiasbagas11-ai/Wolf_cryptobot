@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from wolf.config import TelegramSettings
+from wolf.config import RiskSettings, TelegramSettings
 from wolf.models import Signal
 from wolf.notify import TelegramNotifier
 
@@ -192,11 +192,48 @@ def test_announce_signal_card_content_and_route():
     payload = sess.calls[0]
     assert payload["message_thread_id"] == "11"
     text = payload["text"]
-    assert "NEW SIGNAL · PREPUMP" in text
-    assert "BTCUSDT" in text and "LONG" in text
+    assert "BTCUSDT LONG" in text
+    assert "PREPUMP" in text
+    assert "Entry" in text and "SL" in text
     assert "TP1" in text and "TP2" in text
     assert "R:R" in text
-    assert "Bollinger squeeze" in text
+    assert "Reason" in text and "Bollinger squeeze" in text
+    assert "────" not in text
+
+
+def test_signal_card_is_compact_and_keeps_jev_review_and_reasons():
+    sess = FakeSession()
+    n = TelegramNotifier(_settings(), session=sess, risk=RiskSettings(plan_enabled=True))
+    n.announce_signal(_signal(
+        tp_ladder=[
+            {"level": 1, "price": 66500},
+            {"level": 2, "price": 68000},
+            {"level": 3, "price": 70000},
+        ],
+        market_mood="SIDEWAYS",
+        jev_verdict="LAYAK",
+        jev_confidence=84,
+        jev_score=0.81,
+        jev_summary="tren:YA · cost:YA · bukti:YA · flow:RAGU",
+        reasons=[
+            "Breakout 20-bar high",
+            "Volume 2.4x avg",
+            "EMA ribbon aligned",
+            "Fourth reason trimmed",
+        ],
+    ))
+    text = sess.calls[0]["text"]
+    assert len(text.splitlines()) <= 12
+    assert "TRADE PLAN" not in text
+    assert "────" not in text
+    assert "Plan:" in text and "Margin" in text and "Lik" in text
+    assert "Mood: SIDEWAYS (monitor)" in text
+    assert "Jev: ✅ <b>LAYAK</b> (84% · noul 0.81) — <i>monitor</i>" in text
+    assert "tren:YA · cost:YA · bukti:YA · flow:RAGU" in text
+    assert "Reason" in text
+    assert "Breakout 20-bar high" in text
+    assert "EMA ribbon aligned" in text
+    assert "Fourth reason trimmed" not in text
 
 
 def test_on_event_routing():
