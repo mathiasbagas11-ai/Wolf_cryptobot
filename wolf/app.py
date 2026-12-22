@@ -77,6 +77,8 @@ class Application:
     whale: Optional[WhaleTracker] = None
     flow: Optional[FlowIntelReporter] = None
     conviction: Optional[ConvictionRanker] = None
+    v2: object = None                 # wolf.v2.V2Engine (paper forward run)
+    openbot: object = None            # wolf.openbot.OpenBotLedger (LLM challenger, paper)
     deepdive: Optional[TokenDeepDive] = None
     # On-chain collectors. Each is None when disabled; the scheduler only adds a
     # job for the ones that exist, so a disabled collector costs nothing.
@@ -84,6 +86,7 @@ class Application:
     whale_collector: Optional[WhaleHyperliquidCollector] = None
     premium_collector: Optional[CoinbasePremiumCollector] = None
     macro_collector: Optional[MacroFlowCollector] = None
+    mood_provider: object = None      # wolf.mood.MarketMoodProvider (monitor only)
     anomaly: object = None            # anomaly.scanner.AnomalyScanner (optional)
 
     def warm_start_learning(self) -> None:
@@ -208,6 +211,7 @@ def build_application(settings: Settings | None = None) -> Application:
         risk=settings.risk, account=account,
         risk_pct=settings.paper_risk_pct, start_balance=settings.paper_start_balance,
         ladder=settings.ladder,
+        round_trip_bps=settings.round_trip_cost_bps,
     )
     learning = LearningEngine(store, settings.learning) if settings.learning.enabled else None
     tracker = Tracker(
@@ -306,11 +310,36 @@ def build_application(settings: Settings | None = None) -> Application:
         if settings.universe.dynamic
         else None
     )
+    jev_judge = None
+    if settings.jev_signal_monitor and (settings.typesafe_api_key or "").strip():
+        from wolf.jev import JevSignalJudge
+
+        jev_judge = JevSignalJudge(
+            settings.typesafe_api_key,
+            model=settings.typesafe_model,
+            base_url=settings.typesafe_base_url,
+            timeout=settings.http_timeout,
+            round_trip_bps=settings.round_trip_cost_bps,
+            taker_fee_bps=settings.taker_fee_bps,
+        )
+        log.info(
+            "Jev per-signal monitor ready — model=%s (monitor mode, never blocks)",
+            settings.typesafe_model,
+        )
+
+    from wolf.mood import MarketMoodProvider
+
+    mood_provider = MarketMoodProvider(
+        client, store=store, symbol=settings.risk.regime_symbol
+    )
+
     detectors = default_detectors(ladder=settings.ladder, flow_veto=settings.flow_veto)
     screener = Screener(
         client, tracker, detectors, notifier=notifier,
         context_provider=context_provider,
         validator=validator,
+        jev_judge=jev_judge,
+        mood_provider=mood_provider,
         veto_min_confidence=settings.ai.veto_min_confidence,
         regime_provider=regime_provider,
         macro_provider=macro_provider,
@@ -380,7 +409,29 @@ def build_application(settings: Settings | None = None) -> Application:
         lookback_hours=c.lookback_hours,
         max_tokens=c.max_tokens,
         tz=tz,
-    ) if c.enabled else None
+    ) if c.enabled and not settings.v2.enabled else None
+
+    # 🧪 v2 owns the High-Conviction topic while it runs (owner's choice,
+    # 2026-11-22): the AI ranking above is not built, and TRAP is no longer
+    # diverted into the room.
+    v2 = None
+    if settings.v2.enabled:
+        from wolf.v2 import V2Engine
+        v2 = V2Engine(store, notifier=notifier, client=client,
+                      cost_bps=settings.round_trip_cost_bps,
+                      thread_id=settings.telegram.route_conviction())
+        notifier.divert_high_conviction = False
+
+    # 🤖 OpenBot challenger: an outside LLM agent's calls, refereed here on
+    # their own ledger. Measurement only; nothing it records reaches the tracker.
+    openbot = None
+    if settings.openbot.enabled:
+        from wolf.openbot import OpenBotLedger
+        openbot = OpenBotLedger(store, notifier=notifier if settings.openbot.notify else None,
+                                client=client,
+                                cost_bps=settings.round_trip_cost_bps,
+                                thread_id=settings.openbot.thread_id or settings.telegram.route_system(),
+                                tracker=tracker, v2=v2)
 
     anomaly = build_anomaly_scanner(settings) if settings.anomaly.enabled else None
     flow = (
@@ -410,7 +461,10 @@ def build_application(settings: Settings | None = None) -> Application:
         whale=whale,
         flow=flow,
         conviction=conviction,
+        v2=v2,
+        openbot=openbot,
         deepdive=deepdive,
+        mood_provider=mood_provider,
         anomaly=anomaly,
         **collectors,
     )

@@ -233,6 +233,8 @@ class Screener:
         candle_limit: int = 150,
         context_provider=None,
         validator=None,
+        jev_judge=None,
+        mood_provider=None,
         veto_min_confidence: int = 70,
         regime_provider=None,
         account=None,
@@ -256,6 +258,8 @@ class Screener:
         self._candle_limit = candle_limit
         self._context_provider = context_provider
         self._validator = validator
+        self._jev_judge = jev_judge
+        self._mood_provider = mood_provider
         self._veto_min_confidence = veto_min_confidence
         self._regime_provider = regime_provider
         self._macro_provider = macro_provider
@@ -483,6 +487,37 @@ class Screener:
                 verdict.confidence, verdict.rationale,
             )
 
+    def _apply_jev_judge(self, candidate: SignalCandidate, context, candles=()) -> None:
+        """Run TypeSafe Jev judge and annotate the candidate. Monitor mode: never blocks."""
+        if self._jev_judge is None:
+            return
+        try:
+            res = self._jev_judge.judge(candidate, context, candles=candles)
+        except Exception as exc:
+            err = str(exc).strip()[:120] or exc.__class__.__name__
+            log.warning(
+                "Jev judge raised unexpectedly on %s %s (monitor mode): %s",
+                candidate.symbol, candidate.direction, err,
+            )
+            candidate.jev_verdict = "ERR"
+            candidate.jev_confidence = 0
+            candidate.jev_score = None
+            candidate.jev_summary = err
+            candidate.jev_checks = {}
+            return
+        if not isinstance(res, dict) or not res.get("verdict"):
+            return
+        candidate.jev_verdict = str(res["verdict"])
+        candidate.jev_confidence = int(res.get("confidence") or 0)
+        candidate.jev_score = res.get("score")
+        candidate.jev_summary = str(res.get("summary") or "")
+        candidate.jev_checks = dict(res.get("checks") or {})
+        log.info(
+            "Jev %s %s %s (%d%%, noul=%s): %s",
+            candidate.jev_verdict, candidate.symbol, candidate.direction,
+            candidate.jev_confidence, candidate.jev_score, candidate.jev_summary,
+        )
+
     def _apply_learning(self, candidate: SignalCandidate) -> bool:
         """Record what memory would do; act only in hard mode. True to keep.
 
@@ -546,6 +581,17 @@ class Screener:
             except Exception:  # a macro hiccup must never break the scan
                 log.warning("Composite regime snapshot failed", exc_info=True)
         return MarketContext(trend=self._current_regime())
+
+    def _current_mood(self) -> str:
+        """Resolve the 4-state market mood label once per cycle (monitor only)."""
+        if self._mood_provider is None:
+            return ""
+        try:
+            mood = str(self._mood_provider.current() or "").strip().upper()
+            return "" if mood == UNKNOWN else mood
+        except Exception:  # a mood hiccup must never break the scan
+            log.warning("Market mood snapshot failed", exc_info=True)
+            return ""
 
     def _drawdown_paused(self) -> bool:
         """True when paper equity has fallen far enough below its peak to pause.
@@ -969,6 +1015,7 @@ class Screener:
             return recorded
         ctx = self._current_context()
         regime = ctx.trend
+        mood = self._current_mood()
         weak = self._weak_strategies()
         # One book-ticker request covers every symbol, so the spread snapshot
         # is cycle-wide like the rest of the state above. A venue that serves
@@ -987,6 +1034,7 @@ class Screener:
             if not candidate:
                 continue
             candidate.spread_bps = spreads.get(symbol)
+            candidate.market_mood = mood
             if not self._apply_learning(candidate):
                 continue
             if self._gate_candidate(candidate, regime, weak):
@@ -1011,6 +1059,7 @@ class Screener:
                 continue
             tf_candles = self._fetch_tf_candles(symbol) if self._validator is not None else {}
             self._apply_validator(candidate, context, candles, tf_candles)
+            self._apply_jev_judge(candidate, context, candles)
             signal = self._tracker.record_signal(
                 symbol=candidate.symbol,
                 signal_type=candidate.signal_type,
@@ -1033,6 +1082,12 @@ class Screener:
                 ai_confidence=candidate.ai_confidence,
                 ai_rationale=candidate.ai_rationale,
                 ai_vetoed=candidate.ai_vetoed,
+                jev_verdict=candidate.jev_verdict,
+                jev_confidence=candidate.jev_confidence,
+                jev_score=candidate.jev_score,
+                jev_summary=candidate.jev_summary,
+                jev_checks=candidate.jev_checks,
+                market_mood=candidate.market_mood,
                 against_regime=candidate.against_regime,
                 weak_strategy=candidate.weak_strategy,
                 learning_action=candidate.learning_action,

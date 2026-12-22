@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from typing import Optional
+from typing import Optional, Sequence
 
 #: Benjamini-Hochberg operates on the family of tests actually looked at, so
 #: the rate is a property of the report rather than of any one bucket.
@@ -204,3 +204,213 @@ def mean_gap(a: list[float], b: list[float], overlap: float = 1.0) -> Optional[d
         "se_nominal": round(se_nominal, 3),
         "t_nominal": round((ma - mb) / se_nominal, 2),
     }
+
+
+# ── Deflated Sharpe Ratio (Bailey & López de Prado, 2014) ───────────────────
+
+_EULER_GAMMA = 0.5772156649015329
+
+
+def _norm_cdf(x: float) -> float:
+    """Standard normal cumulative distribution function."""
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def _norm_ppf(p: float) -> float:
+    """Inverse standard normal CDF via Acklam's rational approximation (<1e-8)."""
+    if not (0.0 < p < 1.0):
+        raise ValueError(f"p must be in (0, 1), got {p}")
+
+    a = (
+        -3.969683028665376e01,
+        2.209460984245205e02,
+        -2.759285104469687e02,
+        1.383577518672690e02,
+        -3.066479806614716e01,
+        2.506628277459239e00,
+    )
+    b = (
+        -5.447609879822406e01,
+        1.615858368580409e02,
+        -1.556989798598866e02,
+        6.680131188771972e01,
+        -1.328068155288572e01,
+    )
+    c = (
+        -7.784894002430293e-03,
+        -3.223964580411365e-01,
+        -2.400758277161838e00,
+        -2.549732539343734e00,
+        4.374664141464968e00,
+        2.938163982698783e00,
+    )
+    d = (
+        7.784695709041462e-03,
+        3.224671290700398e-01,
+        2.445134137142996e00,
+        3.754408661907416e00,
+    )
+
+    p_low = 0.02425
+    p_high = 1.0 - p_low
+    if p < p_low:
+        q = math.sqrt(-2.0 * math.log(p))
+        return (
+            (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5])
+            / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0)
+        )
+    if p <= p_high:
+        q = p - 0.5
+        r = q * q
+        return (
+            (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q
+            / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1.0)
+        )
+    q = math.sqrt(-2.0 * math.log(1.0 - p))
+    return -(
+        (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5])
+        / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0)
+    )
+
+
+def expected_max_sharpe(n_trials: int, sr_std: float = 1.0) -> float:
+    """Expected maximum Sharpe across ``n_trials`` independent null tests.
+
+    Implements Bailey & López de Prado (2014) Eq. (8):
+    ``sr_std * ((1 - gamma) * Z^{-1}(1 - 1/N) + gamma * Z^{-1}(1 - 1/(N*e)))``.
+    """
+    if n_trials <= 1 or not math.isfinite(sr_std) or sr_std <= 0.0:
+        return 0.0
+    z1 = _norm_ppf(1.0 - 1.0 / n_trials)
+    z2 = _norm_ppf(1.0 - 1.0 / (n_trials * math.e))
+    return sr_std * ((1.0 - _EULER_GAMMA) * z1 + _EULER_GAMMA * z2)
+
+
+def _invalid_dsr(
+    n_obs: int,
+    n_trials: int,
+    *,
+    sr: float = 0.0,
+    skew: float = 0.0,
+    kurt: float = 3.0,
+    periods_per_year: float = 365.0,
+) -> dict:
+    return {
+        "valid": False,
+        "n_obs": n_obs,
+        "n_trials": n_trials,
+        "sr": sr,
+        "sr_annual": sr * math.sqrt(periods_per_year) if math.isfinite(sr) and periods_per_year > 0 else 0.0,
+        "sr0": 0.0,
+        "sr0_annual": 0.0,
+        "skew": skew,
+        "kurt": kurt,
+        "z_score": 0.0,
+        "dsr": 0.0,
+        "t_stat": 0.0,
+        "passes_95": False,
+        "passes_t3": False,
+    }
+
+
+def deflated_sharpe_from_stats(
+    sr: float,
+    n_obs: int,
+    n_trials: int,
+    *,
+    skew: float = 0.0,
+    kurt: float = 3.0,
+    periods_per_year: float = 365.0,
+    sr_std: Optional[float] = None,
+) -> dict:
+    """Compute Deflated Sharpe Ratio from per-observation summary moments.
+
+    Args:
+        sr: Per-observation (non-annualized) Sharpe ratio (``mean / stdev``).
+        n_obs: Number of return observations (must be >= 3).
+        n_trials: Number of strategy/filter variants tried (must be >= 1).
+        skew: Sample skewness (0 for normal).
+        kurt: Raw (non-excess) sample kurtosis (3 for normal).
+        periods_per_year: Scaling factor for annualized Sharpe figures.
+        sr_std: Optional cross-trial std of per-observation Sharpe ratios.
+            Defaults to the zero-edge null ``1 / sqrt(n_obs - 1)``.
+    """
+    if (
+        n_obs < 3
+        or n_trials < 1
+        or not all(math.isfinite(v) for v in (sr, skew, kurt, periods_per_year))
+        or periods_per_year <= 0.0
+    ):
+        return _invalid_dsr(n_obs, n_trials, sr=0.0, skew=0.0, kurt=3.0, periods_per_year=max(periods_per_year, 0.0))
+
+    sigma_sr = (1.0 / math.sqrt(n_obs - 1)) if sr_std is None else float(sr_std)
+    if not math.isfinite(sigma_sr) or sigma_sr < 0.0:
+        return _invalid_dsr(n_obs, n_trials, sr=sr, skew=skew, kurt=kurt, periods_per_year=periods_per_year)
+
+    sr0 = expected_max_sharpe(n_trials, sigma_sr)
+    denom_sq = 1.0 - skew * sr + ((kurt - 1.0) / 4.0) * (sr * sr)
+    if not math.isfinite(denom_sq) or denom_sq <= 1e-9:
+        return _invalid_dsr(n_obs, n_trials, sr=sr, skew=skew, kurt=kurt, periods_per_year=periods_per_year)
+
+    z = (sr - sr0) * math.sqrt(n_obs - 1) / math.sqrt(denom_sq)
+    dsr = max(0.0, min(1.0, _norm_cdf(z)))
+    scale = math.sqrt(periods_per_year)
+    t_stat = sr * math.sqrt(n_obs)
+
+    return {
+        "valid": True,
+        "n_obs": int(n_obs),
+        "n_trials": int(n_trials),
+        "sr": sr,
+        "sr_annual": sr * scale,
+        "sr0": sr0,
+        "sr0_annual": sr0 * scale,
+        "skew": skew,
+        "kurt": kurt,
+        "z_score": z,
+        "dsr": dsr,
+        "t_stat": t_stat,
+        "passes_95": dsr >= 0.95,
+        "passes_t3": t_stat >= 3.0,
+    }
+
+
+def deflated_sharpe(
+    returns: Sequence[float],
+    n_trials: int,
+    *,
+    periods_per_year: float = 365.0,
+    sr_std: Optional[float] = None,
+) -> dict:
+    """Compute Deflated Sharpe Ratio directly from a return sequence."""
+    vals = [float(x) for x in returns if isinstance(x, (int, float)) and math.isfinite(x)]
+    n = len(vals)
+    if n < 3 or n_trials < 1:
+        return _invalid_dsr(n, n_trials, periods_per_year=periods_per_year)
+
+    mean = statistics.fmean(vals)
+    sd = statistics.stdev(vals)
+    if not math.isfinite(sd) or sd <= 1e-12:
+        return _invalid_dsr(n, n_trials, periods_per_year=periods_per_year)
+
+    sr = mean / sd
+    var_pop = sum((x - mean) ** 2 for x in vals) / n
+    s_pop = math.sqrt(max(var_pop, 0.0))
+    if s_pop <= 1e-12:
+        skew = 0.0
+        kurt = 3.0
+    else:
+        m3 = sum((x - mean) ** 3 for x in vals) / n
+        m4 = sum((x - mean) ** 4 for x in vals) / n
+        skew = m3 / (s_pop ** 3)
+        kurt = m4 / (s_pop ** 4)
+
+    return deflated_sharpe_from_stats(
+        sr,
+        n,
+        n_trials,
+        skew=skew,
+        kurt=kurt,
+        periods_per_year=periods_per_year,
+        sr_std=sr_std,
+    )
