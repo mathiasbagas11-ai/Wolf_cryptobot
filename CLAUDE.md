@@ -314,7 +314,7 @@ believed the biggest lever; measured across 6 variants, does not move),
 tighter entries for win rate, cost-model refinement, LLM in the signal path,
 and the 350-trade sample target.
 
-## Status — 2026-12-20, /carrytest pre-registered read recorded (INCONCLUSIVE / price-luck); Jev signal monitor live
+## Status — 2026-12-22, dashboard UI redesigned (Obsidian Slate); /carrytest read & Jev signal monitor recorded
 
 1253 tests (6 new carrytest tests). Working tree clean after commit.
 
@@ -773,6 +773,9 @@ intended ("outcome-defined, not tested", no `padj`, 30-bucket family).
 noise against three multi-week reads, not a reversal. `sess:` gap −1.107
 (already rejected). History 628 rows. No `TELEGRAM_TOKEN_SHARED` in a 24h
 window.
+
+**Dashboard UI redesigned (2026-12-22, `dashboard/` only — Railway bot, signals, and v2 untouched):**
+- Restyled `wolf-cryptobot.vercel.app` (Vanilla CSS, zero new npm deps) with an Obsidian Slate terminal layout inspired by Hyperliquid, TradingView, Mercury, and Stripe: `Inter` + `JetBrains Mono` (`tabular-nums`) via `next/font/google`, segmented active-route `Nav` (`dashboard/app/Nav.js`), SVG brand mark + `PAPER ONLY` tag, `BaselineSeries` equity curve anchored at 0%, monthly summary pills on the profit calendar, win-rate vs breakeven meter, split `Per strategi` / Monte Carlo panel with loss-share bar, structured `level-grid` signal & v2 position cards (including optional Jev monitor bar on `/signals`), `Pulse` status dot + breakout proximity bars on `/v2`, and aligned chart palettes while preserving all honesty disclaimers and `Vela™ by LuxAlgo` attribution.
 
 **`/carrytest` built (2026-12-20, from `@ludoonchart` Engine 1 guide — offline only, live bot and v2 untouched):**
 - **`wolf/carrytest.py` (`cross-sectional-funding-carry`, `INCONCLUSIVE 2026-12-20`):** tests beta-neutral cross-sectional perpetual funding carry on OKX top-20 `*-USDT-SWAP` (key-less public API, US-host safe; short top 5 funding, long bottom 5, `1/vol` beta-neutralized to BTC, 15% coin cap, `2x`-cost filter on exact daily turnover, strictly causal expanding 95th-pct crash dial). Separates funding PnL vs price PnL (`fundShare >= 50%`), runs `2x` cost (40bps), `drop top-3` coins, worst 30d/months, halves, and 500-draw coin-label permutation null (`beats >= 97.5%`), plus prints Kill Board thresholds. Calibrated 0/60 false passes on correlated nulls (`NULL_IID` 0/30, `mean_beats` 51.8%, `mean_beta` −0.00; `NULL_AR1_THIN` 0/30) and 10/10 on true carry (~3.8s for 500 draws).
