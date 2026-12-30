@@ -242,6 +242,7 @@ class Screener:
         universe_provider=None,
         min_rr: float = 1.5,
         round_trip_bps: float = 20.0,
+        taker_fee_bps: float = 5.0,
         max_cost_r: float = 0.5,
         max_chase_r: float = 0.5,
         learning=None,
@@ -268,6 +269,7 @@ class Screener:
         self._universe_provider = universe_provider
         self._min_rr = min_rr
         self._round_trip_bps = round_trip_bps
+        self._taker_fee_bps = taker_fee_bps
         self._max_cost_r = max_cost_r
         self._max_chase_r = max_chase_r
         self._learning = learning
@@ -781,11 +783,19 @@ class Screener:
         risk_pct = abs(entry - sl) / entry * 100
         if risk_pct <= 0:
             return False
-        cost_r = (self._round_trip_bps / 100.0) / risk_pct
+        spread = getattr(candidate, "spread_bps", None)
+        taker_bps = getattr(self, "_taker_fee_bps", 5.0)
+        if spread is not None and spread > 0:
+            effective_bps = max(self._round_trip_bps, 2.0 * taker_bps + spread)
+        else:
+            effective_bps = self._round_trip_bps
+        cost_r = (effective_bps / 100.0) / risk_pct
         if cost_r > self._max_cost_r:
             log.debug(
-                "Skip %s %s: 1R is %.3f%% so costs eat %.2fR (limit %.2f)",
-                candidate.symbol, candidate.direction, risk_pct, cost_r, self._max_cost_r,
+                "Skip %s %s: 1R is %.3f%% so costs (%.1fbps, spread=%s) eat %.2fR (limit %.2f)",
+                candidate.symbol, candidate.direction, risk_pct, effective_bps,
+                f"{spread:.1f}bps" if spread is not None else "n/a",
+                cost_r, self._max_cost_r,
             )
             return True
         return False
