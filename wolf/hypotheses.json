@@ -478,6 +478,15 @@
       "status": "OPEN",
       "evidence": "Built 2026-12-22 as wolf/mood.py (MarketMoodProvider), strictly monitor-only — stamps market_mood on each emitted Signal without changing scores, gates, detectors, or v2 (Rule 1 & Rule 4). Pre-registered before any live mood-stamped trade resolves. Prior: earlier single-axis regime filters and session splits added little net separation, so expect small or inconclusive separation until a wide sample covers both calm and crash weeks.",
       "note": "Rules fixed before the first stamped trade. BTCUSDT 1h closed candles only: CRASH if 24h return < 0 and |ret_24h| > 3.0 x max(expanding median |24h move|, 0.5%); else CHOPPY if 24h realized log-return vol >= 80th percentile of expanding history (up to 365d persisted in store); else TRENDING if |close/SMA(200)-1| >= 2.0%; else SIDEWAYS. Hysteresis: confirmed mood switches only after 2 consecutive closed hourly bars agree (checked once per new closed bar_ms). Graded in /diag via by_mood (kept empty on historical windows without mood stamps so old n_family is unchanged) and pre-registered contrast mood:CALM-STRESS (TRENDING+SIDEWAYS minus CHOPPY+CRASH) inside the shared BH-FDR family. READ once eff >= 30 across CALM and STRESS: ADDS VALUE only if mood:CALM-STRESS gap_r > 0, padj < 0.05, and CALM is net-positive after measured fee+spread costs; otherwise REJECTED. Never gate or block live signals before this read passes."
+    },
+    {
+      "id": "sma100-pullback-crowded-short",
+      "kind": "strategy",
+      "counterparty_thesis": "Crowded short perpetual traders paying negative funding get forced to cover on upward pullbacks/reclaims inside an intact 15m/1h uptrend, fueling asymmetric short-squeeze continuation moves.",
+      "question": "Does a simplified multi-TF SMA100 pullback LONG rule (5m<SMA100, 10m<SMA100, 15m>SMA100, 1h>SMA100, next-bar open fill, fixed 2% stop / 2R target / 24h cap, 20bps cost) earn net-positive R on Binance UM archive 5m history, and does adding a negative funding gate (<= -0.05% settled) improve net R over the SMA100-only baseline?",
+      "status": "OPEN",
+      "evidence": "Built 2026-12-31 as wolf/squeezetest.py (offline only, zero effect on live bot or v2), distilled from @yonathandinata's $YB short-squeeze thesis and 4-timeframe SMA100 pullback charts (original post had only 7 events, 4 from one coin, gross without fees/stops). Not yet read on live Binance Vision 5m archives.",
+      "note": "Rules fixed before any live archive read. Strictly causal HTF SMA100 rolled from closed 5m bars only; fresh transition into (False, False, True, True) fills next 5m open; one open position per symbol; stop-first tie-breaking; 20bps round-trip cost charged on every trade. Compare Variant A (SMA100_ONLY) vs Variant B (SMA100_CROWDED_SHORT, settled funding <= -0.0005) across 20 liquid UM symbols x 6 completed months. Pass requires Variant B net_mean_r > 0 in both H1 and H2 and > Variant A; even passing only earns a forward paper test, never live money."
     }
   ]
 }
