@@ -703,6 +703,26 @@ def test_cost_gate_ignores_degenerate_geometry(store, fake_client):
     assert sc._too_expensive(_candidate(100.0, 100.0, 103.0)) is False
 
 
+def test_cost_gate_rejects_wide_live_spread(store, fake_client):
+    """A coin with a wide live spread fails even if its stop clears the 20bps floor."""
+    sc = _screener(store, fake_client, round_trip_bps=20.0, taker_fee_bps=5.0, max_cost_r=0.15)
+    cand = _candidate(100.0, 98.0, 104.0)  # 2.0% stop -> 20bps is only 0.10R (passes floor)
+    cand.spread_bps = None
+    assert sc._too_expensive(cand) is False
+    cand.spread_bps = 4.0                   # 2*5 + 4 = 14bps < 20bps -> keeps 20bps floor (0.10R)
+    assert sc._too_expensive(cand) is False
+    cand.spread_bps = 25.0                  # 2*5 + 25 = 35bps -> 0.175R > 0.15R
+    assert sc._too_expensive(cand) is True
+
+
+def test_cost_gate_respects_custom_taker_fee_bps_with_live_spread(store, fake_client):
+    cand = _candidate(100.0, 98.0, 104.0)   # 2.0% stop; limit 0.15R allows up to 30bps
+    cand.spread_bps = 15.0
+    assert _screener(store, fake_client, round_trip_bps=20.0, taker_fee_bps=5.0, max_cost_r=0.15)._too_expensive(cand) is False   # 25bps -> 0.125R
+    assert _screener(store, fake_client, round_trip_bps=20.0, taker_fee_bps=10.0, max_cost_r=0.15)._too_expensive(cand) is True   # 35bps -> 0.175R
+
+
+
 # ── per-detector timeframes ──────────────────────────────────────────────
 class _TFDetector(Detector):
     """Records which candle series it was handed."""

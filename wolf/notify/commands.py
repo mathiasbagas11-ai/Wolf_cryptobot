@@ -33,8 +33,33 @@ _HELP = (
     "<code>/paper</code> — paper balance &amp; return\n"
     "<code>/bbtest</code> — backtest the Bollinger dip rule from the video "
     "(~1 min; add a coin, e.g. <code>/bbtest BTC</code>)\n"
+    "<code>/ewtest</code> — backtest an Elliott Wave 2→3 entry against random entries "
+    "(~1 min; add a coin, e.g. <code>/ewtest ETH</code>)\n"
+    "<code>/ichitest</code> — backtest Ichimoku TK cross &amp; cloud breakout against random entries "
+    "(~1 min; add a coin, e.g. <code>/ichitest BTC</code>)\n"
+    "<code>/ob BTC LONG &lt;SL&gt; &lt;TP&gt; [jam] [alasan]</code> — 🤖 catat call agent OpenBot (entry = harga pasar sekarang)\n"
+    "<code>/openbot</code> — 🤖 hasil agent OpenBot vs v2 vs bot lama\n"
+    "<code>/v2</code> — 🧪 strategi v2 (tren, paper, belum lolos tes): saldo, posisi, hasil\n"
+    "<code>/sweeptest</code> — tes strategi Threads: ikut tren, short/long di sweep H1, TP swing (~3 min)\n"
+    "<code>/zonetest</code> — tes zona high/low harian ala video: coverage vs win rate, dan fade-nya (~2 min)\n"
+    "<code>/addtest</code> — tes: averaging down (ADD + exit setengah gap) vs polos di entry yang sama (~2 min)\n"
+    "<code>/trendtest</code> — backtest the two candidates for a new strategy "
+    "(trend breakout, weekly relative momentum) against random baselines (~2 min); "
+    "<code>/trendtest 1h</code> / <code>/trendtest 15m</code> — aturan v2 di TF rendah (calon v3, ~3–5 min); "
+    "<code>/trendtest 1d</code> — aturan v2 di 1D, spot, long only saat BTC naik (~1 min)\n"
+    "<code>/holdtest</code> — spot: breakout v2 vs cuma pegang koin selama BTC di atas rata-rata 300 hari (~2 min)\n"
+    "<code>/fundtest</code> — tes walk-forward funding-rate farming Hyperliquid vs CEX (~1–2 min, offline)\n"
+    "<code>/carrytest [binance [bulan]] [jev]</code> — tes Engine 1 beta-neutral funding carry (default OKX; tambah <code>binance</code> untuk arsip multi-tahun data.binance.vision, <code>jev</code> biar divonis Jev)\n"
+    "<code>/dsr &lt;sharpe&gt; &lt;hari&gt; [N]</code> — cek Deflated Sharpe Ratio vs jumlah percobaan (default N dari /tested)\n"
+    "<code>/mood</code> — 🌡 mood market BTC 1h saat ini (TRENDING/SIDEWAYS/CHOPPY/CRASH, monitor only)\n"
+    "<code>/jev [jam]</code> — 🧠 minta Jev (TypeSafe) audit kartu /diag vs kode Wolf (default 720j); "
+    "<code>/jev ask &lt;pertanyaan&gt;</code> — tanya 1 pertanyaan Ya/Tidak ke Jev\n"
     "<code>/montecarlo</code> — how deep the losing run could get, net of costs "
     "(add a strategy, e.g. <code>/montecarlo MOMENTUM</code>)\n"
+    "<code>/mae</code> — how far trades went for and against them before closing "
+    "(add hours, e.g. <code>/mae 168</code>)\n"
+    "<code>/beta</code> — how much of each trade's R was BTC moving under it "
+    "(add hours, e.g. <code>/beta 168</code>)\n"
     "<code>/learning</code> — strategy edge &amp; blacklist\n"
     "<code>/active</code> — open signals\n"
     "<code>/rank</code> — AI ranking of the live signals, best first\n"
@@ -45,6 +70,7 @@ _HELP = (
     "<code>/whatif whale</code> — what each whale-veto policy would have kept\n"
     "<code>/whatif chase</code> — what the chase gate threw away, replayed\n"
     "<code>/whatif contest</code> — did the winner beat the candidate it displaced\n"
+    "<code>/whatif intrabar</code> — how much of the ledger rests on guessing bar order\n"
     "<code>/ai</code> — is the debate layer actually answering?\n"
     "<code>/tested</code> — what has already been tried, and what settled it\n"
     "<code>/rebank</code> — re-book timeouts that forgot a banked rung "
@@ -81,6 +107,38 @@ class CommandRouter:
             return self._paper()
         if cmd == "bbtest":
             return self._bbtest(arg)
+        if cmd == "ewtest":
+            return self._ewtest(arg)
+        if cmd == "ichitest":
+            return self._ichitest(arg)
+        if cmd == "v2":
+            return self._v2()
+        if cmd == "ob":
+            return self._ob(arg)
+        if cmd == "openbot":
+            return self._openbot()
+        if cmd == "sweeptest":
+            return self._sweeptest()
+        if cmd == "zonetest":
+            return self._zonetest()
+        if cmd == "addtest":
+            return self._addtest()
+        if cmd == "trendtest":
+            return self._lowtftest(arg) if arg else self._trendtest()
+        if cmd == "holdtest":
+            return self._holdtest()
+        if cmd == "fundtest":
+            return self._fundtest()
+        if cmd == "carrytest":
+            return self._carrytest(arg)
+        if cmd == "dsr":
+            return self._dsr(arg)
+        if cmd == "mood":
+            return self._mood()
+        if cmd in ("mae", "mfe", "excursion"):
+            return self._excursion(arg)
+        if cmd == "beta":
+            return self._beta(arg)
         if cmd in ("montecarlo", "mc"):
             return self._montecarlo(arg)
         if cmd == "learning":
@@ -95,6 +153,8 @@ class CommandRouter:
             return self._ai()
         if cmd == "diag":
             return self._diag(arg)
+        if cmd == "jev":
+            return self._jev(arg)
         if cmd in ("tested", "hypotheses"):
             return self._tested()
         if cmd == "rebank":
@@ -189,6 +249,13 @@ class CommandRouter:
                     self._app.tracker, ladder=self._app.settings.ladder, overlap=overlap
                 )
                 return "<pre>" + esc(render_chase(report)) + "</pre>"
+            if arg.lower().startswith("intrabar"):
+                # Paired: the same trades graded with the bar order inferred
+                # and with the stop always first, so the gap is exactly how
+                # much of the ledger rests on that guess.
+                from wolf.whatif import compare_intrabar, render_intrabar
+
+                return "<pre>" + esc(render_intrabar(compare_intrabar(self._app.tracker))) + "</pre>"
             if arg.lower().startswith("ladder"):
                 return (
                     "<pre>"
@@ -247,6 +314,75 @@ class CommandRouter:
             log.exception("Diagnostics digest failed")
             return "⚠️ Diagnostics failed — see logs."
         return f"<pre>{esc(digest)}</pre>"
+
+    def _jev(self, arg: str) -> str:
+        """On-demand TypeSafe Jev evaluator over the diagnostic card (see wolf.jev)."""
+        from wolf.app import ai_status
+        from wolf.diagnose import diagnose, render_digest
+        from wolf.jev import (
+            DEFAULT_WINDOW_HOURS,
+            JevError,
+            ask_diag,
+            evaluate_diag,
+            render_ask,
+            render_eval,
+        )
+
+        settings = self._app.settings
+        api_key = getattr(settings, "typesafe_api_key", "")
+        if not (api_key or "").strip():
+            return (
+                "⚠️ <code>TYPESAFE_API_KEY</code> belum diset. "
+                "Ambil API key dari TypeSafe console, tambahin di Railway Variables, "
+                "lalu ketik <code>/jev</code> atau <code>/jev ask &lt;pertanyaan&gt;</code>."
+            )
+
+        raw_arg = (arg or "").strip()
+        is_ask = raw_arg.lower() == "ask" or raw_arg.lower().startswith("ask ")
+        hours = DEFAULT_WINDOW_HOURS
+        question = ""
+        if is_ask:
+            question = raw_arg[3:].strip()
+            if not question:
+                return "⚠️ Pakai: <code>/jev ask apakah biaya bikin bot rugi?</code>"
+        elif raw_arg:
+            try:
+                hours = float(raw_arg)
+            except ValueError:
+                return (
+                    "⚠️ Pakai: <code>/jev</code>, <code>/jev 720</code>, "
+                    "atau <code>/jev ask &lt;pertanyaan&gt;</code>"
+                )
+
+        try:
+            diag = diagnose(
+                self._app.tracker,
+                window_hours=hours,
+                round_trip_bps=settings.round_trip_cost_bps,
+                taker_fee_bps=settings.taker_fee_bps,
+                max_cost_r=settings.max_cost_r,
+                tp1_banks_win=settings.tracker.tp1_banks_win,
+                state_dir=settings.state_dir,
+                ai_available=ai_status(self._app)["available"],
+            )
+            digest = render_digest(diag)
+        except Exception:
+            log.exception("Diagnostics build failed for /jev")
+            return "⚠️ Gagal bikin kartu diagnostik — see logs."
+
+        model = getattr(settings, "typesafe_model", "jev-latest")
+        base_url = getattr(settings, "typesafe_base_url", "https://api.typesafe.ai")
+        try:
+            if is_ask:
+                rep = ask_diag(question, digest, hours, api_key=api_key, model=model, base_url=base_url)
+                return f"<pre>{esc(render_ask(rep))}</pre>"
+            rep = evaluate_diag(diag, digest, api_key=api_key, model=model, base_url=base_url)
+            return f"<pre>{esc(render_eval(rep))}</pre>"
+        except JevError as exc:
+            return f"⚠️ Jev error: <code>{esc(str(exc))}</code>"
+        except Exception:
+            log.exception("Jev evaluation failed")
+            return "⚠️ Jev gagal — see logs."
 
     def _rebank(self, arg: str) -> str:
         """Re-book timeout outcomes that banked a rung, from the chat.
@@ -411,6 +547,8 @@ class CommandRouter:
             max_leverage=risk.max_leverage,
             mmr=risk.maintenance_margin_rate,
             buffer=risk.liq_safety_buffer,
+            round_trip_bps=getattr(self._app.settings, "round_trip_cost_bps", 0.0),
+            tp=cand.tp,
         )
         if plan is None:
             return f"⚠️ Could not size <b>{esc(symbol)}</b> (bad geometry)."
@@ -486,6 +624,331 @@ class CommandRouter:
         except Exception:
             log.exception("Bollinger backtest failed")
             return "⚠️ Backtest failed — see logs."
+        return f"<pre>{esc(render(report))}</pre>"
+
+    def _ewtest(self, arg: str) -> str:
+        """Backtest the Elliott Wave 2→3 entry offline (see wolf.ewtest)."""
+        from wolf import ewtest
+
+        symbols = ewtest.DEFAULT_SYMBOLS
+        if arg:
+            sym = arg.split()[0].upper()
+            symbols = (sym if sym.endswith("USDT") else f"{sym}USDT",)
+        try:
+            report = ewtest.backtest(symbols, client=getattr(self._app, "client", None),
+                                     cost_bps=self._app.settings.round_trip_cost_bps)
+        except Exception:
+            log.exception("Elliott Wave backtest failed")
+            return "⚠️ Backtest failed — see logs."
+        return f"<pre>{esc(ewtest.render(report))}</pre>"
+
+    def _ichitest(self, arg: str) -> str:
+        """Backtest the two textbook Ichimoku entries offline (see wolf.ichitest)."""
+        from wolf import ichitest
+
+        symbols = ichitest.DEFAULT_SYMBOLS
+        if arg:
+            sym = arg.split()[0].upper()
+            symbols = (sym if sym.endswith("USDT") else f"{sym}USDT",)
+        try:
+            report = ichitest.backtest(symbols, client=getattr(self._app, "client", None),
+                                       cost_bps=self._app.settings.round_trip_cost_bps)
+        except Exception:
+            log.exception("Ichimoku backtest failed")
+            return "⚠️ Backtest failed — see logs."
+        return f"<pre>{esc(ichitest.render(report))}</pre>"
+
+    def _ob(self, arg: str) -> str:
+        """Record one OpenBot agent call (see wolf.openbot)."""
+        ledger = getattr(self._app, "openbot", None)
+        if ledger is None:
+            return "OpenBot is off (OPENBOT_ENABLED=false)."
+        from wolf.openbot import parse_command
+        try:
+            kw = parse_command(arg)
+        except ValueError as exc:
+            return f"⚠️ {esc(str(exc))}"
+        try:
+            out = ledger.submit(source="telegram", **kw)
+        except Exception:
+            log.exception("openbot submit failed")
+            return "⚠️ OpenBot call failed — see logs."
+        if out.get("refused"):
+            return f"❌ Ditolak ({esc(out['refused'])}): {esc(out['detail'])}"
+        return (f"✅ Tercatat {esc(out['symbol'])} {'LONG' if out['long'] else 'SHORT'} "
+                f"entry {out['entry']:g} · SL {out['risk_pct']:.2f}% · {out['rr']:.2f}R")
+
+    def _openbot(self) -> str:
+        ledger = getattr(self._app, "openbot", None)
+        if ledger is None:
+            return "OpenBot is off (OPENBOT_ENABLED=false)."
+        try:
+            return f"<pre>{esc(ledger.card())}</pre>"
+        except Exception:
+            log.exception("openbot card failed")
+            return "⚠️ OpenBot card failed — see logs."
+
+    def _v2(self) -> str:
+        """The v2 forward paper run's card (see wolf.v2)."""
+        engine = getattr(self._app, "v2", None)
+        if engine is None:
+            return "v2 is off (V2_ENABLED=false)."
+        try:
+            return f"<pre>{esc(engine.card())}</pre>"
+        except Exception:
+            log.exception("v2 card failed")
+            return "⚠️ v2 card failed — see logs."
+
+    def _sweeptest(self) -> str:
+        """Trend-pullback sweep from a Threads screenshot (see wolf.sweeptest)."""
+        from wolf import sweeptest
+
+        try:
+            report = sweeptest.backtest(client=getattr(self._app, "client", None),
+                                        cost_bps=self._app.settings.round_trip_cost_bps)
+        except Exception:
+            log.exception("Sweep backtest failed")
+            return "⚠️ Backtest failed — see logs."
+        return f"<pre>{esc(sweeptest.render(report))}</pre>"
+
+    def _zonetest(self) -> str:
+        """Naive daily zones: coverage and the zone fade (see wolf.zonetest)."""
+        from wolf import zonetest
+
+        try:
+            report = zonetest.backtest(client=getattr(self._app, "client", None),
+                                       cost_bps=self._app.settings.round_trip_cost_bps)
+        except Exception:
+            log.exception("Zone backtest failed")
+            return "⚠️ Backtest failed — see logs."
+        return f"<pre>{esc(zonetest.render(report))}</pre>"
+
+    def _addtest(self) -> str:
+        """Paired test of averaging down on the trend entries (see wolf.addtest)."""
+        from wolf import addtest
+
+        try:
+            report = addtest.backtest(client=getattr(self._app, "client", None),
+                                      cost_bps=self._app.settings.round_trip_cost_bps)
+        except Exception:
+            log.exception("ADD backtest failed")
+            return "⚠️ Backtest failed — see logs."
+        return f"<pre>{esc(addtest.render(report))}</pre>"
+
+    def _holdtest(self) -> str:
+        """v2's daily breakout vs holding while BTC is above its mean (see wolf.holdtest)."""
+        from wolf import holdtest
+
+        try:
+            report = holdtest.backtest(client=getattr(self._app, "client", None))
+        except Exception:
+            log.exception("Hold backtest failed")
+            return "⚠️ Backtest failed — see logs."
+        return f"<pre>{esc(holdtest.render(report))}</pre>"
+
+    def _fundtest(self) -> str:
+        """Offline walk-forward funding-rate farming test (see wolf.fundtest)."""
+        from wolf import fundtest
+
+        try:
+            report = fundtest.backtest()
+        except Exception:
+            log.exception("Funding backtest failed")
+            return "⚠️ Backtest failed — see logs."
+        return f"<pre>{esc(fundtest.render(report))}</pre>"
+
+    def _carrytest(self, arg: str = "") -> str:
+        """Offline Engine 1 beta-neutral carry backtest (+ optional Binance archive / Jev audit)."""
+        from pathlib import Path
+        from wolf import carrytest
+
+        tokens = [t.lower() for t in (arg or "").split() if t.strip()]
+        source = "okx"
+        months = 24
+        use_jev = False
+        usage = "⚠️ Pakai: <code>/carrytest</code>, <code>/carrytest jev</code>, atau <code>/carrytest binance [bulan] [jev]</code>"
+
+        idx = 0
+        if idx < len(tokens) and tokens[idx] == "binance":
+            source = "binance"
+            idx += 1
+            if idx < len(tokens) and tokens[idx].isdigit():
+                months = max(6, min(60, int(tokens[idx])))
+                idx += 1
+        if idx < len(tokens) and tokens[idx] == "jev":
+            use_jev = True
+            idx += 1
+        if idx != len(tokens):
+            return usage
+
+        settings = getattr(self._app, "settings", None)
+        cache_dir = None
+        if source == "binance":
+            state_dir = getattr(settings, "state_dir", "") if settings is not None else ""
+            if state_dir:
+                cache_dir = Path(state_dir) / "binance_archive"
+
+        try:
+            if source == "binance":
+                report = carrytest.backtest(source="binance", months=months, cache_dir=cache_dir)
+            else:
+                report = carrytest.backtest()
+        except Exception:
+            log.exception("Carry backtest failed")
+            return "⚠️ Carry backtest failed — see logs."
+
+        card = carrytest.render(report)
+        if not use_jev or report.get("error"):
+            return f"<pre>{esc(card)}</pre>"
+
+        from wolf.jev import JevError, evaluate_carry, render_carry_eval
+
+        api_key = getattr(settings, "typesafe_api_key", "")
+        if not (api_key or "").strip():
+            return (
+                f"<pre>{esc(card)}</pre>\n"
+                "⚠️ <code>TYPESAFE_API_KEY</code> belum diset untuk audit Jev."
+            )
+        model = getattr(settings, "typesafe_model", "jev-latest")
+        base_url = getattr(settings, "typesafe_base_url", "https://api.typesafe.ai")
+        try:
+            jrep = evaluate_carry(report, card, api_key=api_key, model=model, base_url=base_url)
+            audit = render_carry_eval(jrep)
+        except JevError as exc:
+            return f"<pre>{esc(card)}</pre>\n⚠️ Jev gagal audit: {esc(str(exc))}"
+        except Exception:
+            log.exception("Jev carry audit failed")
+            return f"<pre>{esc(card)}</pre>\n⚠️ Jev gagal audit — see logs."
+        return f"<pre>{esc(card)}\n\n{esc(audit)}</pre>"
+
+    def _dsr(self, arg: str = "") -> str:
+        """Check whether an annualized Sharpe survives Deflated Sharpe Ratio."""
+        import math
+        from wolf.hypotheses import RegistryError, strategy_trial_count
+        from wolf.stats import deflated_sharpe_from_stats
+
+        usage = (
+            "⚠️ Pakai: <code>/dsr &lt;sharpe_tahunan&gt; &lt;hari&gt; [N_percobaan]</code>\n"
+            "Contoh: <code>/dsr 2.0 365</code> (N default diambil dari <code>/tested</code>)"
+        )
+        parts = (arg or "").split()
+        if len(parts) not in (2, 3):
+            return usage
+        try:
+            sharpe_ann = float(parts[0])
+            days = int(parts[1])
+            n_trials = int(parts[2]) if len(parts) == 3 else None
+        except ValueError:
+            return usage
+        if not math.isfinite(sharpe_ann) or days < 3 or (n_trials is not None and n_trials < 1):
+            return usage
+
+        source_txt = "manual"
+        if n_trials is None:
+            try:
+                n_trials = strategy_trial_count()
+                source_txt = "registry /tested"
+            except RegistryError as exc:
+                return f"⚠️ Registry tidak terbaca: {esc(str(exc))}"
+
+        sr_daily = sharpe_ann / math.sqrt(365.0)
+        res = deflated_sharpe_from_stats(
+            sr_daily, days, n_trials, periods_per_year=365.0
+        )
+        if not res["valid"]:
+            return "⚠️ Input tidak valid untuk perhitungan DSR."
+
+        verdict = "PASS" if res["passes_95"] else "FAIL"
+        t_mark = "OK" if res["passes_t3"] else "LOW"
+        lines = [
+            f"DSR CHECK | {verdict} (bar >=95%)",
+            f"input    Sharpe {sharpe_ann:+.2f}/th · {days} hari · N={n_trials} ({source_txt})",
+            f"luck bar min SR* {res['sr0_annual']:+.2f}/th (ekspektasi max dari noise murni)",
+            f"t-stat   {res['t_stat']:+.2f} [{t_mark}] (bar >=3.0 untuk edge baru)",
+            f"DSR      {res['dsr'] * 100:.1f}% (z={res['z_score']:+.2f})",
+            "note     Asumsi return harian mendekati normal (skew=0, kurt=3).",
+        ]
+        return f"<pre>{esc(chr(10).join(lines))}</pre>"
+
+    def _mood(self) -> str:
+        """Current BTC 1h 4-state market mood reading (monitor only)."""
+        from wolf.mood import render_mood
+
+        provider = getattr(self._app, "mood_provider", None)
+        if provider is None:
+            return "⚠️ Mood monitor belum aktif."
+        try:
+            reading = provider.read(force=True)
+            switches = provider.switches()
+            sym = getattr(getattr(getattr(self._app, "settings", None), "risk", None), "regime_symbol", "BTCUSDT")
+        except Exception:
+            log.exception("Mood read failed")
+            return "⚠️ Gagal membaca mood market — see logs."
+        return f"<pre>{esc(render_mood(reading, switches, symbol=sym))}</pre>"
+
+    def _lowtftest(self, arg: str) -> str:
+        """v2's rule bar for bar on 1h or 15m, offline (see wolf.lowtftest)."""
+        from wolf import lowtftest
+
+        tf = (arg or "").strip().lower()
+        if tf not in lowtftest.FRAMES:
+            return f"Pakai <code>/trendtest 1h</code>, <code>/trendtest 15m</code> atau <code>/trendtest 1d</code> (bukan {esc(tf)})."
+        try:
+            report = lowtftest.backtest(tf, client=getattr(self._app, "client", None),
+                                        cost_bps=self._app.settings.round_trip_cost_bps)
+        except Exception:
+            log.exception("Low-timeframe backtest failed")
+            return "⚠️ Backtest failed — see logs."
+        return f"<pre>{esc(lowtftest.render(report))}</pre>"
+
+    def _trendtest(self) -> str:
+        """Backtest the two new-strategy candidates offline (see wolf.trendtest).
+
+        Always the whole basket: relative momentum ranks coins against each
+        other, so a one-coin run has nothing to rank.
+        """
+        from wolf import trendtest
+
+        try:
+            report = trendtest.backtest(client=getattr(self._app, "client", None),
+                                        cost_bps=self._app.settings.round_trip_cost_bps)
+        except Exception:
+            log.exception("Trend backtest failed")
+            return "⚠️ Backtest failed — see logs."
+        return f"<pre>{esc(trendtest.render(report))}</pre>"
+
+    def _excursion(self, arg: str) -> str:
+        """Best and worst point of each resolved trade's path, in R."""
+        from wolf.excursion import excursions, render
+
+        try:
+            hours = float(arg) if arg else 0.0
+        except ValueError:
+            return "⚠️ Usage: <code>/mae</code> or <code>/mae 168</code>"
+        try:
+            report = excursions(self._app.tracker.outcomes(), window_hours=hours)
+        except Exception:
+            log.exception("Excursion card failed")
+            return "⚠️ MAE card failed — see logs."
+        return f"<pre>{esc(render(report))}</pre>"
+
+    def _beta(self, arg: str) -> str:
+        """Split each trade's R into BTC's move under it and the rest."""
+        from wolf.beta import beta_report, render
+
+        try:
+            hours = float(arg) if arg else 0.0
+        except ValueError:
+            return "⚠️ Usage: <code>/beta</code> or <code>/beta 168</code>"
+        try:
+            report = beta_report(
+                self._app.tracker.outcomes(), self._app.tracker._client,
+                round_trip_bps=self._app.settings.round_trip_cost_bps,
+                window_hours=hours,
+            )
+        except Exception:
+            log.exception("Beta card failed")
+            return "⚠️ Beta card failed — see logs."
         return f"<pre>{esc(render(report))}</pre>"
 
     def _montecarlo(self, arg: str) -> str:

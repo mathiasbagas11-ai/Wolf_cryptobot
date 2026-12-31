@@ -42,6 +42,12 @@ REGISTRY_PATH = Path(__file__).with_name("hypotheses.json")
 #: whether it is worth spending the sample again.
 STATUSES = ("OPEN", "REJECTED", "ADOPTED", "INCONCLUSIVE")
 
+#: Optional classification on each entry. ``strategy`` and ``filter`` entries
+#: count toward the cumulative DSR trial count and must name who pays on the
+#: other side (``counterparty_thesis``).
+KINDS = ("strategy", "filter", "measurement", "bug")
+THESIS_REQUIRED_KINDS = ("strategy", "filter")
+
 _REQUIRED = ("id", "question", "status", "evidence")
 
 
@@ -83,10 +89,55 @@ def load(path: Optional[Path] = None) -> list[dict]:
                 f"{src.name}: entry {entry['id']!r} has status "
                 f"{entry['status']!r}, expected one of {list(STATUSES)}"
             )
+        kind = entry.get("kind")
+        if kind is not None and str(kind).strip():
+            kind_s = str(kind).strip()
+            if kind_s not in KINDS:
+                raise RegistryError(
+                    f"{src.name}: entry {entry['id']!r} has kind "
+                    f"{kind_s!r}, expected one of {list(KINDS)}"
+                )
+            if kind_s in THESIS_REQUIRED_KINDS:
+                if not str(entry.get("counterparty_thesis", "")).strip():
+                    raise RegistryError(
+                        f"{src.name}: entry {entry['id']!r} (kind={kind_s!r}) "
+                        f"is missing 'counterparty_thesis'"
+                    )
         if entry["id"] in seen:
             raise RegistryError(f"{src.name}: duplicate id {entry['id']!r}")
         seen.add(entry["id"])
     return entries
+
+
+def trial_summary(entries: list[dict]) -> dict:
+    """Count registry entries by status and kind for DSR multiple-testing."""
+    by_status: dict[str, int] = {}
+    by_kind: dict[str, int] = {}
+    has_kind = False
+    for entry in entries:
+        st = str(entry.get("status") or "")
+        if st:
+            by_status[st] = by_status.get(st, 0) + 1
+        kind = str(entry.get("kind") or "").strip()
+        if kind:
+            has_kind = True
+            by_kind[kind] = by_kind.get(kind, 0) + 1
+    strategy_trials = (
+        sum(by_kind.get(k, 0) for k in THESIS_REQUIRED_KINDS)
+        if has_kind
+        else len(entries)
+    )
+    return {
+        "total": len(entries),
+        "by_status": by_status,
+        "by_kind": by_kind,
+        "strategy_trials": strategy_trials,
+    }
+
+
+def strategy_trial_count(path: Optional[Path] = None) -> int:
+    """Return the cumulative strategy/filter trial count (minimum 1) for DSR."""
+    return max(1, trial_summary(load(path))["strategy_trials"])
 
 
 def render(entries: list[dict]) -> str:
@@ -102,13 +153,19 @@ def render(entries: list[dict]) -> str:
 
     order = {"REJECTED": 0, "INCONCLUSIVE": 1, "ADOPTED": 2, "OPEN": 3}
     ranked = sorted(entries, key=lambda e: (order.get(e["status"], 9), e["id"]))
+    s_trials = trial_summary(ranked)["strategy_trials"]
 
-    lines = [f"WOLF-HYPOTHESES | {len(ranked)} entries"]
+    lines = [
+        f"WOLF-HYPOTHESES | {len(ranked)} entries "
+        f"({s_trials} strategy/filter trials · DSR N={s_trials})"
+    ]
     for e in ranked:
         settled = e.get("settled_on") or ""
         lines.append("")
         lines.append(f"[{e['status']}] {e['id']}" + (f"  ({settled})" if settled else ""))
         lines.append(f"  Q: {e['question']}")
+        if str(e.get("counterparty_thesis", "")).strip():
+            lines.append(f"  Why: {e['counterparty_thesis']}")
         lines.append(f"  E: {e['evidence']}")
         if e.get("note"):
             lines.append(f"  N: {e['note']}")

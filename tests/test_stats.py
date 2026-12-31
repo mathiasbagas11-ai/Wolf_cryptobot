@@ -116,3 +116,87 @@ def test_a_nonsensical_rate_is_refused():
         benjamini_hochberg([0.01], 0.0)
     with pytest.raises(ValueError):
         benjamini_hochberg([0.01], 1.0)
+
+
+# ── Deflated Sharpe Ratio (Bailey & López de Prado, 2014) ───────────────────
+
+
+def test_norm_cdf_and_ppf_round_trip():
+    from wolf.stats import _norm_cdf, _norm_ppf
+
+    for p in (0.001, 0.025, 0.1, 0.5, 0.9, 0.95, 0.975, 0.999):
+        assert _norm_cdf(_norm_ppf(p)) == pytest.approx(p, abs=1e-6)
+    with pytest.raises(ValueError):
+        _norm_ppf(0.0)
+    with pytest.raises(ValueError):
+        _norm_ppf(1.0)
+
+
+def test_expected_max_sharpe_grows_with_trial_count():
+    from wolf.stats import expected_max_sharpe
+
+    assert expected_max_sharpe(1) == 0.0
+    assert expected_max_sharpe(10) < expected_max_sharpe(20) < expected_max_sharpe(50) < expected_max_sharpe(100)
+
+
+def test_dsr_from_stats_matches_multiple_testing_penalty_curve():
+    """Matches the Deck 2 Slide 07 example shape: t=3.48 over T=1200 passes N=10 and drops below 95% by N=20..100."""
+    import math
+    from wolf.stats import deflated_sharpe_from_stats
+
+    n_obs = 1200
+    sr_obs = 3.48 / math.sqrt(n_obs)
+    r10 = deflated_sharpe_from_stats(sr_obs, n_obs, 10, periods_per_year=252.0)
+    r20 = deflated_sharpe_from_stats(sr_obs, n_obs, 20, periods_per_year=252.0)
+    r50 = deflated_sharpe_from_stats(sr_obs, n_obs, 50, periods_per_year=252.0)
+    r100 = deflated_sharpe_from_stats(sr_obs, n_obs, 100, periods_per_year=252.0)
+
+    assert r10["valid"] is True
+    assert r10["t_stat"] == pytest.approx(3.48, abs=0.01)
+    assert r10["passes_t3"] is True
+    assert r10["dsr"] > 0.95 and r10["passes_95"] is True
+    assert r20["dsr"] < 0.95 and r20["passes_95"] is False
+    assert r10["dsr"] > r20["dsr"] > r50["dsr"] > r100["dsr"]
+
+
+def test_deflated_sharpe_penalizes_negative_skew_and_fat_tails():
+    from wolf.stats import deflated_sharpe_from_stats
+
+    normal = deflated_sharpe_from_stats(0.10, 400, 10, skew=0.0, kurt=3.0)
+    fat_neg = deflated_sharpe_from_stats(0.10, 400, 10, skew=-1.5, kurt=10.0)
+    assert fat_neg["dsr"] < normal["dsr"]
+
+
+def test_deflated_sharpe_handles_short_flat_and_non_finite_returns():
+    from wolf.stats import deflated_sharpe
+
+    assert deflated_sharpe([0.01, 0.02], 5)["valid"] is False
+    assert deflated_sharpe([0.01] * 20, 5)["valid"] is False
+    assert deflated_sharpe([float("nan"), 0.01, 0.02], 5)["valid"] is False
+
+    rng = random.Random(42)
+    vals = [0.004 + rng.gauss(0.0, 0.01) for _ in range(400)]
+    res = deflated_sharpe(vals, n_trials=5, periods_per_year=365.0)
+    assert res["valid"] is True
+    assert 0.0 <= res["dsr"] <= 1.0
+
+
+def test_dsr_telegram_command_uses_registry_and_manual_n():
+    from types import SimpleNamespace
+    from wolf.config import Settings
+    from wolf.notify.commands import CommandRouter
+
+    router = CommandRouter(SimpleNamespace(settings=Settings()))
+    assert "/dsr" in router.handle("/help")
+
+    out_default = router.handle("/dsr 2.0 365")
+    assert "DSR CHECK" in out_default
+    assert "registry /tested" in out_default
+    assert "luck bar" in out_default
+
+    out_manual = router.handle("/dsr 3.5 1000 5")
+    assert "PASS" in out_manual
+    assert "N=5 (manual)" in out_manual
+
+    bad = router.handle("/dsr abc")
+    assert "Pakai:" in bad

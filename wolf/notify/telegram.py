@@ -23,7 +23,7 @@ import requests
 
 from wolf.config import LadderSettings, TelegramSettings
 from wolf.models import Signal, Status
-from wolf.risk_plan import build_plan, render_plan
+from wolf.risk_plan import build_plan
 from wolf.textfmt import DIVIDER, esc, fmt_price, now
 
 log = logging.getLogger("wolf.telegram")
@@ -108,8 +108,12 @@ class TelegramNotifier:
         risk_pct: float = 2.0,
         start_balance: float = 1000.0,
         ladder=None,
+        round_trip_bps: float = 0.0,
     ) -> None:
         self._settings = settings
+        #: False while v2 owns the High-Conviction topic, so TRAP stays on its
+        #: normal routes and the room carries v2 only.
+        self.divert_high_conviction = True
         self._timeout = timeout
         self._tz = tz
         self._session = session or requests.Session()
@@ -121,6 +125,7 @@ class TelegramNotifier:
         self._risk_pct = risk_pct
         self._start_balance = start_balance
         self._ladder = ladder or LadderSettings()
+        self._round_trip_bps = round_trip_bps
 
     @property
     def enabled(self) -> bool:
@@ -308,6 +313,10 @@ class TelegramNotifier:
             f"📬 Into this channel: {esc(str(info['unrouted']))}\n"
             if info.get("unrouted") else ""
         )
+        jev_line = (
+            f"⚖️ Jev judge: {esc(str(info['jev_mode']))}\n"
+            if info.get("jev_mode") else ""
+        )
         text = (
             f"🐺 <b>Wolf Crypto Tracker — ONLINE</b>\n{DIVIDER}\n"
             f"📡 Sources: {esc(sources)}\n"
@@ -316,6 +325,7 @@ class TelegramNotifier:
             f"⏱ Scan every {info.get('scan_min', '?')}m · Track every {info.get('track_min', '?')}m\n"
             f"🛡 Risk gates: {info.get('risk_gates', '—')}\n"
             f"🧠 AI debate: {esc(str(info.get('ai_mode', 'OFF')))}\n"
+            f"{jev_line}"
             f"💾 State: {esc(str(info.get('state', '—')))}\n"
             f"{unrouted}"
             f"{self._stamp()}"
@@ -329,7 +339,7 @@ class TelegramNotifier:
         *and* that topic is configured; otherwise the message stays on its
         normal per-event route, so behaviour is unchanged when the topic is unset.
         """
-        if signal.signal_type in HIGH_CONVICTION_TYPES:
+        if self.divert_high_conviction and signal.signal_type in HIGH_CONVICTION_TYPES:
             hc = self._settings.route_high_conviction()
             if hc:
                 return hc
@@ -420,6 +430,29 @@ class TelegramNotifier:
         rationale = f" — {esc(s.ai_rationale)}" if s.ai_rationale else ""
         return f"🧠 AI: {label}{rationale}\n"
 
+    def _jev_block(self, s: Signal) -> str:
+        """Return a formatted TypeSafe Jev monitor verdict line, or empty string."""
+        verdict = (getattr(s, "jev_verdict", "") or "").strip().upper()
+        if not verdict:
+            return ""
+        summary = (getattr(s, "jev_summary", "") or "").strip()
+        if verdict == "ERR":
+            detail = f" ({esc(summary)})" if summary else ""
+            return f"⚖️ Jev: ⚠️ gagal nilai{detail} — sinyal tetap jalan (monitor)\n"
+        icon = "✅" if verdict == "LAYAK" else ("⛔" if verdict == "SKIP" else "⚖️")
+        meta_parts: list[str] = []
+        conf = int(getattr(s, "jev_confidence", 0) or 0)
+        if conf:
+            meta_parts.append(f"{conf}%")
+        score = getattr(s, "jev_score", None)
+        if isinstance(score, (int, float)):
+            meta_parts.append(f"noul {score:.2f}")
+        meta = f" ({' · '.join(meta_parts)})" if meta_parts else ""
+        out = f"⚖️ Jev: {icon} <b>{esc(verdict)}</b>{meta} — <i>monitor</i>\n"
+        if summary:
+            out += f"   └ {esc(summary)}\n"
+        return out
+
     def _risk_block(self, s: Signal) -> str:
         """Return a formatted risk-flag line, or empty string if unflagged."""
         flags = []
@@ -451,41 +484,50 @@ class TelegramNotifier:
         mark = "✅" if win_rate >= needed else "⚠️"
         return f" ({mark} vs {needed:.0f}% needed, {source})"
 
+    @staticmethod
+    def _reasons_block(s: Signal) -> str:
+        """Render up to 3 setup trigger reasons, hiding [monitor] telemetry lines."""
+        raw = [r.strip() for r in (s.reasons or []) if r and r.strip()]
+        filtered = [r for r in raw if not r.lower().startswith("[monitor]")]
+        items = (filtered or raw)[:3]
+        if not items:
+            return ""
+        if len(items) == 1:
+            return f"📝 Reason: {esc(items[0])}\n"
+        bullets = "\n".join(f"• {esc(r)}" for r in items)
+        return f"📝 <b>Reason:</b>\n{bullets}\n"
+
     def _signal_card(self, s: Signal) -> str:
         is_long = s.is_long
         ladder = s.tp_ladder or [{"level": 1, "price": s.tp}]
-        # Each rung shows its R multiple and the size closed there, so the card
-        # states what the trade returns rather than only the best price it may
-        # touch — R:R alone describes the last rung, which rarely fills.
         tp_lines = []
         for r in ladder:
-            extra = []
-            if r.get("r_multiple"):
-                extra.append(f"{r['r_multiple']:.1f}R")
-            if r.get("allocation"):
-                extra.append(f"close {r['allocation'] * 100:.0f}%")
-            suffix = f"  · {' · '.join(extra)}" if extra else ""
+            alloc = f" · {r['allocation'] * 100:.0f}%" if r.get("allocation") else ""
             tp_lines.append(
-                f"🎯 TP{r['level']}  <code>{fmt_price(r['price'])}</code>  "
-                f"({_pct(r['price'], s.entry_price, is_long):+.2f}%){suffix}"
+                f"🎯 TP{r['level']}    <code>{fmt_price(r['price'])}</code> "
+                f"({_pct(r['price'], s.entry_price, is_long):+.2f}%){alloc}"
             )
         sl_pct = _pct(s.sl, s.entry_price, is_long)
         risk = abs(s.entry_price - s.sl)
         reward = abs(ladder[-1]["price"] - s.entry_price)
         rr = reward / risk if risk else 0.0
-        reasons = "\n".join(f"• {esc(r)}" for r in s.reasons) or "• —"
+        tag = s.strategy or s.signal_type
+        tf = (s.timeframe or "15m").lower()
+        mood = (getattr(s, "market_mood", "") or "").strip().upper()
+        mood_part = f" · 🌡 Mood: {esc(mood)} (monitor)" if mood else ""
         return (
-            f"{self._dir_emoji(s.direction)} <b>NEW SIGNAL · {esc(s.signal_type)}</b>\n"
-            f"<b>{esc(s.symbol)}</b> · {esc(s.direction)}\n{DIVIDER}\n"
+            f"{self._dir_emoji(s.direction)} <b>{esc(s.symbol)} · {esc(s.direction)}</b>"
+            f" · {esc(tag)} ({esc(tf)})\n{DIVIDER}\n"
             f"💵 Entry  <code>{fmt_price(s.entry_price)}</code>\n"
             + "\n".join(tp_lines) + "\n"
-            f"🛑 SL     <code>{fmt_price(s.sl)}</code>  ({sl_pct:+.2f}%)\n"
-            f"📊 Score {s.score}/100 · {esc(s.confluence_level or '—')} · R:R {rr:.1f}\n"
-            f"⚡ {esc(s.strategy)} · {esc(s.entry_mode)} · {esc(_horizon(s))}\n{DIVIDER}\n"
+            f"🛑 SL     <code>{fmt_price(s.sl)}</code> ({sl_pct:+.2f}%)\n"
+            f"📊 Score {s.score} · R:R {rr:.1f}{mood_part}\n{DIVIDER}\n"
             f"{self._plan_block(s)}"
             f"{self._risk_block(s)}"
             f"{self._ai_block(s)}"
-            f"{reasons}\n{self._stamp()}"
+            f"{self._jev_block(s)}"
+            f"{self._reasons_block(s)}"
+            f"{self._stamp()}"
         )
 
     def _plan_block(self, s: Signal) -> str:
@@ -500,10 +542,19 @@ class TelegramNotifier:
             max_leverage=self._risk.max_leverage,
             mmr=self._risk.maintenance_margin_rate,
             buffer=self._risk.liq_safety_buffer,
+            round_trip_bps=self._round_trip_bps,
+            tp=s.tp,
         )
         if plan is None:
             return ""
-        return render_plan(plan, balance, fmt_price) + f"{DIVIDER}\n"
+        safe = "✅" if plan.liq_safe else "⚠️ liq dekat SL"
+        fee_warn = " · ⚠️ fee >20%" if plan.fee_warning else ""
+        return (
+            f"📋 <b>PLAN</b> · Lev <b>{plan.leverage}x</b> · Margin ${plan.margin:,.2f} "
+            f"· Risk ${plan.risk_amount:,.2f} ({plan.risk_pct:g}%)\n"
+            f"• Size ${plan.notional:,.2f} · Lik <code>{fmt_price(plan.liq_price)}</code> {safe}{fee_warn}\n"
+            f"{DIVIDER}\n"
+        )
 
     def _activated_text(self, s: Signal) -> str:
         return (
@@ -544,8 +595,14 @@ class TelegramNotifier:
             pnl_line += f" · {info['pnl_amount']:+.2f} USD"
         pnl_line += f" · held {hold:.1f}h · {esc(s.strategy)}"
         lines.append(pnl_line)
-        if "balance" in info:
-            lines.append(f"🏦 Paper balance <b>{info['balance']:.2f} USD</b>")
+        if "net_balance" in info:
+            # Net first: it is the one an account could actually reach. The
+            # gross figure alone read as the balance and disagreed with the
+            # dashboard, which leads with net.
+            lines.append(f"🏦 Paper balance <b>{info['net_balance']:.2f} USD</b> after costs "
+                         f"· {info['balance']:.2f} before")
+        elif "balance" in info:
+            lines.append(f"🏦 Paper balance <b>{info['balance']:.2f} USD</b> (before costs)")
         if getattr(s, "conviction_rank", 0):
             badge = ("🥇", "🥈", "🥉")[s.conviction_rank - 1] if s.conviction_rank <= 3 else "🏆"
             how = (f"AI {s.conviction_score}%" if s.conviction_source == "ai"
@@ -581,7 +638,7 @@ class TelegramNotifier:
             + ("" if stats.get("conclusive", True) else "  ⚠️ small sample"),
             # Expectancy leads in R: targets are ATR multiples, so a percentage
             # average is dominated by whichever volatile symbols happened to trade.
-            f"💰 Expectancy {stats.get('avg_r', 0):+.2f}R "
+            f"💰 Expectancy {stats.get('avg_r', 0):+.2f}R before costs "
             f"({stats.get('avg_pnl_pct', 0):+.2f}%){flat_tag} "
             f"· 🔵 Active {stats.get('active', 0)}",
         ]
@@ -624,9 +681,12 @@ class TelegramNotifier:
             overall_wr = stats.get("win_rate", 0)
             if vetoed_wr is not None and vetoed_n > 0:
                 delta = vetoed_wr - overall_wr
-                readiness = "🔴 consider veto mode" if delta <= -15 else ("🟡 monitor more" if delta <= 0 else "🟢 AI over-cautious")
+                # No verdict: a win-rate gap on a daily window is the kind of
+                # number the diag card exists to discount, and "consider veto
+                # mode" asked for a strategy change on it.
                 lines.append(
-                    f"🛡 Vetoed signals: {vetoed_wr}% win ({vetoed_n} total, {delta:+.0f}% vs avg) — {readiness}"
+                    f"🛡 Vetoed signals: {vetoed_wr}% win ({vetoed_n} total, {delta:+.0f}% vs avg) "
+                    "— pattern, not a finding"
                 )
 
         # Risk-gate monitor: compare flagged signals' win-rate to overall, so a
@@ -641,10 +701,9 @@ class TelegramNotifier:
             n = stats.get(n_key, 0)
             if wr is not None and n > 0:
                 delta = wr - overall_wr
-                hint = f"🔴 enable {hard_hint}" if delta <= -15 else ("🟡 keep monitoring" if delta <= 0 else "🟢 not hurting")
-                gate_lines.append(f"• {label}: {wr}% win ({n} total, {delta:+.0f}% vs avg) — {hint}")
+                gate_lines.append(f"• {label}: {wr}% win ({n} total, {delta:+.0f}% vs avg)")
         if gate_lines:
-            lines.append("\n<b>Risk-gate monitor</b>")
+            lines.append("\n<b>Risk-gate monitor</b> (monitor only; read /diag before changing a gate)")
             lines += gate_lines
 
         lines.append(f"\n{self._stamp()}")
